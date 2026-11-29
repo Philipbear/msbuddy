@@ -1,23 +1,19 @@
 Installation
-------------
+============
 
-**msbuddy** declares Python 3.8 or newer. The current regression suite has been
-tested on Python 3.8–3.13. There are a variety of ways to install **msbuddy**.
+**msbuddy** runs on CPU only (no GPU required) and supports Python 3.8 or newer.
 
-Option 1: Using pip (recommended)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-**msbuddy** is available on PyPI, you can install it via ``pip``:
+Install with pip (recommended)
+------------------------------
 
 .. code-block:: bash
 
    pip install msbuddy
 
-All required runtime dependencies (including ``lightgbm>=4.0`` and ``onnxruntime`` for CPU-only inference; PyTorch and GPU/CUDA are not required) are installed automatically.
+All required packages are installed automatically. On first use, **msbuddy** downloads its default formula databases and model bundle (~50 MB) automatically.
 
-
-Option 2: From source
-~~~~~~~~~~~~~~~~~~~~~
-You can also install **msbuddy** from source:
+Install from source
+-------------------
 
 .. code-block:: bash
 
@@ -25,22 +21,12 @@ You can also install **msbuddy** from source:
    cd msbuddy
    pip install .
 
-Option 3: From PyPI release
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Alternatively, you can download the latest release from `PyPI <https://pypi.org/project/msbuddy/#history>`_ and install it:
+You can also download a release archive from `PyPI <https://pypi.org/project/msbuddy/#history>`_ and install it with ``pip install .``.
 
-.. code-block:: bash
+Data directory and offline use
+------------------------------
 
-   tar -zxvf msbuddy-2.1.0.tar.gz
-   cd msbuddy-2.1.0
-   pip install .
-
-
-Data files
-~~~~~~~~~~
-For backwards compatibility, **msbuddy** still uses the ``msbuddy/data`` directory beside the installed package when no data options are supplied.
-
-For a system installation, a writable directory can instead be selected in the existing configuration object:
+By default, **msbuddy** stores its downloaded databases and models inside the installed ``msbuddy/data`` folder. On shared or read-only systems, point **msbuddy** to any writable folder using ``data_dir``:
 
 .. code-block:: python
 
@@ -49,7 +35,29 @@ For a system installation, a writable directory can instead be selected in the e
    config = MsbuddyConfig(data_dir="~/msbuddy-data")
    engine = Msbuddy(config)
 
-Compatible files can also use different names. Relative names are resolved inside ``data_dir`` and absolute paths are used directly:
+To download assets ahead of time (for example, before running on an offline compute node), run:
+
+.. code-block:: python
+
+   from msbuddy import download_data, get_data_files
+
+   print(get_data_files(config.data_dir))
+   download_data(config.data_dir)
+
+If you also run MS1-only, mass-only, or ``--no-spectral`` jobs offline, include the optional 3.2 MB fallback models with ``include_compatibility=True``:
+
+.. code-block:: python
+
+   download_data(config.data_dir, include_compatibility=True)
+
+The same options are available from the command line:
+
+.. code-block:: bash
+
+   msbuddy --download-data --data-dir ~/msbuddy-data
+   msbuddy --download-data --download-compatibility --data-dir ~/msbuddy-data
+
+Custom databases or model files can be passed with ``data_files`` (keys: ``formula_db``, ``common_db``, ``ml_model``, ``ml_compatibility``) in Python or via ``--formula-db``, ``--common-db``, ``--ml-model``, and ``--ml-compatibility`` on the command line:
 
 .. code-block:: python
 
@@ -61,46 +69,4 @@ Compatible files can also use different names. Relative names are resolved insid
        },
    )
 
-The supported keys are ``common_db``, ``formula_db``, ``ml_model`` and
-``ml_compatibility``. A partial mapping is allowed; unspecified files keep
-their standard names. Existing custom legacy ``.joblib`` databases remain supported.
-
-A custom file that already exists is loaded as-is. A missing custom file raises a clear error instead of silently substituting another file. To place the standard release asset under a custom name, call ``download_data`` explicitly.
-
-The file paths and standard download links can be inspected, or all files can be downloaded in advance:
-
-.. code-block:: python
-
-   from msbuddy import download_data, get_data_files
-
-   print(get_data_files(config.data_dir, config.data_files))
-   download_data(config.data_dir, config.data_files)
-
-The default ``v1.0`` databases (``formula_db_v1.0.msbdb``, 22.97 MB;
-``common_db_v1.0.msbdb``, 0.12 MB) and public-only ``v2.1.0`` model bundle
-(``ml_v2.1.0.joblib``, 27.31 MB; **~50.4 MB** total) download automatically on
-first use and handle all MS/MS queries natively, including multiply-charged
-precursors (``|z| >= 2``), ppm or Da tolerances, and ``adduct="auto"``. The
-optional compatibility bundle (``ml_compatibility_v2.0.1.joblib``, 3.23 MB;
-**~53.6 MB** combined) is downloaded only on demand for MS1-only,
-precursor-mass-only, or ``use_spectral=False`` (``--no-spectral``) queries, or
-when loading custom non-v2 model bundles. To prepare all assets for offline use,
-download them explicitly:
-
-.. code-block:: python
-
-   download_data(config.data_dir, config.data_files, include_compatibility=True)
-
-The existing command-line interface provides matching options. Examples use the conventional double-dash form for descriptive option names.
-
-Existing single-dash spellings such as ``-mgf`` remain available as aliases for backwards compatibility.
-
-.. code-block:: bash
-
-   msbuddy --download-data --data-dir ~/msbuddy-data
-   msbuddy --download-data --download-compatibility --data-dir ~/msbuddy-data
-   msbuddy --mgf input.mgf --data-dir ~/msbuddy-data \
-       --formula-db formula-custom.msbdb \
-       --ml-model /shared/msbuddy/model-custom.joblib
-
-Omitting all new options preserves the original location and automatic download behavior. Permission errors name the failed path and show the writable-directory alternatives.
+Relative filenames are resolved inside ``data_dir``, and absolute paths are used as given. If a specified custom file does not exist, **msbuddy** raises an error instead of silently falling back to another file.

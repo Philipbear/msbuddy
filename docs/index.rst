@@ -1,5 +1,6 @@
-msbuddy
-=======
+.. image:: https://github.com/Philipbear/msbuddy/blob/main/logo/logo.svg?raw=true
+   :alt: msbuddy logo
+   :align: center
 
 .. image:: https://img.shields.io/badge/maintainer-Shipei_Xing-blue
    :alt: Maintainer
@@ -7,29 +8,23 @@ msbuddy
    :alt: PyPI
    :target: https://pypi.org/project/msbuddy/
 .. image:: https://readthedocs.org/projects/msbuddy/badge/?version=latest
-   :alt: docs
+   :alt: Documentation
    :target: https://msbuddy.readthedocs.io/en/latest/?badge=latest
 
-`msbuddy <https://github.com/Philipbear/msbuddy>`_ is developed for molecular formula annotation in mass spectrometry-based small molecule analysis.
+msbuddy
+=======
 
-**msbuddy** is able to provide formula annotations for:
+`msbuddy <https://github.com/Philipbear/msbuddy>`_ annotates molecular formulas for small molecules from mass spectrometry data.
 
-  * queries with or without MS1 isotopic pattern
-  * queries with or without MS/MS spectra (including pooled multi-spectrum MS/MS inputs)
-  * singly and multiply charged precursors (``|z| >= 1``) in positive or negative mode
+**msbuddy** works with:
 
-The minimum requirement for a **msbuddy** query is a single m/z value and its ionization polarity.
+* precursor *m/z* alone, or with an MS1 isotope pattern
+* MS/MS spectra (single scan or multiple pooled scans)
+* positive or negative ionization mode
 
-.. image:: https://github.com/Philipbear/msbuddy/blob/main/logo/logo.svg?raw=true
-    :alt: Alternative text
-    :align: center
+The minimum input is a precursor *m/z* and its polarity. **msbuddy** combines bottom-up MS/MS fragmentation analysis, machine-learning ranking, and calibrated confidence scoring—all on standard CPUs without a GPU.
 
-
-
-**msbuddy** enables candidate space shrinkage via bottom-up MS/MS interrogation, accurate formula annotation via machine learning and false discovery rate estimation.
-Please refer to `our paper <https://doi.org/10.1038/s41592-023-01850-x>`_ for more details.
-
-Source codes are available at `GitHub <https://github.com/Philipbear/msbuddy>`_.
+Source code is hosted on `GitHub <https://github.com/Philipbear/msbuddy>`_.
 
 .. toctree::
    :caption: Contents
@@ -37,16 +32,14 @@ Source codes are available at `GitHub <https://github.com/Philipbear/msbuddy>`_.
 
    install
    quickstart
-   migration
-   models
-   updates
-   database_format
    config
    datain
    dataout
-   pyapi
-   delta
    cmdapi
+   pyapi
+   models
+   migration
+   updates
    development
    contact
 
@@ -55,7 +48,7 @@ Citation
 
 When using **msbuddy**, please cite:
 
-  * S. Xing et al. `BUDDY: molecular formula discovery via bottom-up MS/MS interrogation <https://doi.org/10.1038/s41592-023-01850-x>`_. *Nature Methods* **20**, 881–890 (2023).
+* S. Xing et al. `BUDDY: molecular formula discovery via bottom-up MS/MS interrogation <https://doi.org/10.1038/s41592-023-01850-x>`_. *Nature Methods* **20**, 881–890 (2023).
 
 Contact
 -------
@@ -65,4 +58,4 @@ Shipei Xing: sxing@fudan.edu.cn
 License
 -------
 
-**msbuddy** is licensed under the terms of the Apache License 2.0.
+**msbuddy** is licensed under the Apache License 2.0.

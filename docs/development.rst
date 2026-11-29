@@ -4,55 +4,41 @@ Development
 Project layout
 --------------
 
-The public Python API is exposed by ``msbuddy/__init__.py``. Its entry points
-load the relevant modules on demand. The main annotation workflow is organized
-as follows:
+The public API is exposed by ``msbuddy/__init__.py``, with modules organized by role:
 
-* ``load.py`` reads input spectra and loads the formula databases and models.
-* ``base.py`` defines formulas, spectra, adducts, multi-spectrum pooling, and metabolic features.
-* ``main.py`` coordinates preprocessing, candidate generation, subformula
-  assignment, ranking, and batching.
-* ``_database.py`` reads and writes lossless ``.msbdb`` archives.
-* ``_fast_db.py`` and ``_subformula.py`` implement compiled Numba database
-  lookup, fragmentation DAG subformula assignment, and Stage-2 scoring.
-* ``_v2_engine.py`` and ``_ms1_v2_engine.py`` run the ``v2.1`` ONNX/LightGBM
-  spectral engine and the compiled ``ms1_v2`` engine.
-* ``_acquisition.py`` normalizes instrument and collision-energy metadata.
-* ``query.py`` searches the formula databases, and ``cand.py`` builds and
-  refines candidate formulas.
-* ``ml.py`` and ``confidence.py`` run compatibility scoring, probability
-  calibration, and batch FDR estimation.
-* ``delta.py`` provides signed delta-formula search and network propagation.
-* ``export.py`` writes results, while ``main_cmd.py`` provides the command line.
-* ``utils.py`` contains formula parsing and enumeration utilities.
+* ``load.py``: Input loading (MGF, USI) and asset downloads.
+* ``base.py``: Core data classes (``Formula``, ``Spectrum``, ``Adduct``, ``MetaFeature``) and multi-spectrum pooling.
+* ``main.py``: High-level annotation pipeline and batching.
+* ``_database.py``: Reader/writer for ``.msbdb`` formula database archives.
+* ``_fast_db.py`` & ``_subformula.py``: Compiled Numba database search and MS/MS subformula scoring.
+* ``_v2_engine.py`` & ``_ms1_v2_engine.py``: Default ONNX/LightGBM MS/MS engine and compiled MS1 engine.
+* ``_acquisition.py``: Instrument and collision-energy metadata normalization.
+* ``query.py`` & ``cand.py``: Database lookup and candidate generation.
+* ``ml.py``, ``_calibration.py``, & ``confidence.py``: Fallback scoring, probability calibration, and batch FDR estimation.
+* ``delta.py``: Delta-mass search and molecular-network propagation.
+* ``export.py`` & ``main_cmd.py``: TSV export and CLI entry point.
+* ``utils.py``: Formula parsing and subformula enumeration.
 
-The ``tests`` directory contains the regression and end-to-end test suite
-(``tests/e2e/``), ``scripts`` contains reproducible database and verification
-utilities, and ``demo`` provides sample input.
+Tests live in ``tests/`` (including ``tests/e2e/``), database build helpers live in ``scripts/``, and sample data live in ``demo/``.
 
-Tests
------
+Running tests
+-------------
 
-Install the project dependencies, then run from the repository root::
+From the repository root:
+
+.. code-block:: bash
 
    python -m unittest discover -s tests -v
 
-The regression tests use synthetic inputs and do not download the databases or
-models. A full annotation run also requires the ``v1.0`` database files,
-``onnxruntime``, and ``lightgbm``, as described in the installation and
-quick-start guides.
+Package builds
+--------------
 
-GitHub Actions are currently disabled for this repository. If Actions are
-re-enabled, the ``Tests`` workflow runs only when started manually from the
-Actions tab; pushes and pull requests do not trigger it. Run the regression
-suite and package checks locally before publishing a release. A manual hosted
-run also requires GitHub Actions to be available for the account.
+The package version is defined in ``msbuddy/__init__.py``, with metadata in ``pyproject.toml`` (and ``setup.py`` for older build tools). Build distributions with ``python -m build``.
 
-Package metadata
-----------------
+Technical references
+--------------------
 
-The version is defined in ``msbuddy/__init__.py`` and used by the command line,
-documentation, and package builds. Most package metadata is in
-``pyproject.toml``; ``setup.py`` supplies license metadata compatible with
-Python 3.8's build tools. Build the source distribution and wheel with
-``python -m build``.
+.. toctree::
+   :maxdepth: 1
+
+   database_format

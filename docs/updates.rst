@@ -1,9 +1,7 @@
-Version updates and validation
+Release history and validation
 ==============================
 
-The sections below keep detailed release comparisons and limitations together.
-For a short change list, see the `changelog
-<https://github.com/Philipbear/msbuddy/blob/main/changelog.md>`_.
+This page summarizes major releases and validation benchmarks. For a concise change log, see `changelog.md <https://github.com/Philipbear/msbuddy/blob/main/changelog.md>`_.
 Jump to :ref:`update-2-1`, :ref:`update-2-0-1`, :ref:`update-2-0`, :ref:`update-1-4`, or :ref:`update-1-3`.
 
 .. _update-2-1:
@@ -11,114 +9,27 @@ Jump to :ref:`update-2-1`, :ref:`update-2-0-1`, :ref:`update-2-0`, :ref:`update-
 Version 2.1.0 (29 November 2026)
 --------------------------------
 
-``msbuddy 2.1.0`` upgrades the formula and common fragment/loss databases to
-``v1.0`` (``formula_db_v1.0.msbdb``, **22.97 MB**, 4,192,225 clean rows;
-``common_db_v1.0.msbdb``, **0.12 MB**, 12,110 fragments and 16,522 losses) and
-releases the public-only ``format_version=6`` model bundle
-(``ml_v2.1.0.joblib``, **27.31 MB**; **~50.4 MB** total default download,
-SHA-256 verified; **~53.6 MB** combined with the optional 3.23 MB
-``ml_compatibility_v2.0.1.joblib`` bundle).
+**msbuddy 2.1.0** introduces the cleaned ``v1.0`` formula and fragment/loss databases (~23.1 MB) and a refreshed public-library CPU model bundle (~27.3 MB; ~50.4 MB total automatic download, SHA-256 verified):
 
-Key updates in 2.1.0:
-
-- **Clean ``v1.0`` databases:** Purges 83,290 DBE- and SENIOR-invalid entries
-  from ``formula_db_v1.0.msbdb``, expands default element ceilings to
-  ``C<=150, H<=300, N<=30, O<=50, F<=80`` (with PFAS and glycan coverage), and
-  rebuilds ``common_db_v1.0.msbdb`` as polarity-independent empirical
-  ``common_fragment`` and ``common_loss`` tables with continuous ``float32``
-  log-frequency weights in 4,096-row Deflate (``ZIP_DEFLATED``) blocks.
-- **Strictly prior-free default policy:** Removes any ``prior_mode``
-  intervention, keeps halogens enabled for all queries by default
-  (``halogen=True``), applies instrument mass tolerances only (``orbitrap``,
-  ``fticr``, ``tof`` with ``qtof``/``timstof`` aliases), and defaults omitted
-  adducts to ``[M+H]+`` / ``[M-H]-`` (or ``[M±|z|H]|z|±`` for ``|z| >= 2``).
-- **Physicochemical & DAG upgrades:** Relaxes ``O < 2*P`` for database-backed
-  candidates, replaces mass-only ``mass_exists_fast`` with exact 12-element
-  ``[lo, hi)`` row matching, updates ``_subformula.py`` to ``float64`` with
-  ``dbe < -0.5`` and Top-``m`` (``m=3-5``) fast ``float64`` fragmentation DAG
-  disambiguation, fixes ``% 1.0`` radical DBE checks, adds monomer-aware dimer
-  (``adduct.m >= 2``) Stage-2 scoring, and adds ~1 Da isolation-window-aware
-  MS2 fragment isotope log-likelihoods (``37Cl/81Br/34S/13C``) that do not
-  penalize valid candidates when fragment isotope peaks are absent.
-- **Stage 0–4 upgrades & low-FDR calibration:** Fixes ``extract_adduct_meta5``
-  (``qm[..., 0:15]`` with zeroed ``mdef``), adds signed + sub-mDa pairwise peak
-  attention bias, pre-Top-64 full-spectrum isotope twin features,
-  precursor-region ``[prec-0.5, prec+4.5]`` summary token, distilled Stage-0
-  and Candidate×Peak / Top-8 diff Stage-3 ONNX CPU models with context-gated
-  ``w_nn`` fusion, and a 9-dimensional context-conditional ``[ABSENT]`` Stage-4
-  calibrator tuned for low-FDR / high-confidence Top-1 predictions.
-- **Native ``|z| >= 2``, multi-spectrum pooling & upgraded ``adduct="auto"``:**
-  Supports multiply-charged MS/MS (``|z| >= 2``) natively on ``ml_v2.1.0.joblib``
-  with ``1 < mz < 5000`` and ``DEFAULT_K_MAX = 80``, adds multi-spectrum
-  feature-group pooling (``MetaFeature(ms2=[spec1, spec2])`` and
-  same-identifier MGF scan grouping), upgrades ``adduct="auto"`` for ``|z|==1``
-  and ``|z|==2`` with a Stage-0 adduct head and cross-adduct Stage-3 joint
-  reranking, and adds adduct-aware ``mz_error_ppm`` export in
-  ``formula_results.tsv``.
-- **Compatibility scope:** ``ml_compatibility_v2.0.1.joblib`` (3.23 MB) is now
-  used strictly for MS1-only, precursor-mass-only, and ``use_spectral=False``
-  (``--no-spectral``) runs.
+* **Clean ``v1.0`` formula databases:** Purges chemically invalid entries from ``formula_db_v1.0.msbdb`` (~4.19M valid formulas), expands default element limits for large molecules and fluorinated compounds, and introduces polarity-independent fragment and neutral-loss frequency weights in ``common_db_v1.0.msbdb``.
+* **Higher accuracy across mass ranges and chemistry:** Resolves the high-mass (>800 Da) gap, improves halogenated and PFAS annotation, and upgrades dimer and multiply charged MS/MS scoring—strictly without biological or database priors (``halogen=True`` by default).
+* **Isolation-window-aware MS/MS isotopes:** Uses fragment isotope signals (``13C``, ``34S``, ``37Cl``, ``81Br``) when present without penalizing valid candidates when narrow (~1 Da) quadrupole isolation removes fragment isotopes.
+* **Sharper low-FDR confidence calibration:** Rebuilt probability calibration focused on high-confidence Top-1 annotations so empirical error stays within nominal 1%, 5%, and 10% batch FDR thresholds while expanding coverage.
+* **Multi-spectrum pooling & improved ``adduct="auto"``:** Pools repeated scans per feature automatically and upgrades automatic adduct selection across singly and doubly charged adducts.
 
 .. _update-2-0-1:
 
 Version 2.0.1 (26 November 2026)
 --------------------------------
 
-``msbuddy 2.0.1`` keeps the default MS/MS model bundle (``ml_v2.0.0.joblib``,
-21.43 MB) and ``.msbdb`` formula databases (18.41 MB) unchanged, and replaces
-the optional 169.79 MB ``ml_compatibility_v1.3.0.joblib`` fallback bundle with
-a compact, 100% public-library-trained ``ml_compatibility_v2.0.1.joblib``
-(**3,232,610 bytes / 3.23 MB**, SHA-256 verified — **52.5× smaller**, reducing
-the complete all-modes download from 209.6 MB to **43.1 MB**):
-
-- **Compiled ``ms1_v2`` engine:** MS1 isotope-only and precursor mass-only
-  queries now run through shared-memory ``FastFormulaDB`` and 12-d analytical
-  Numba isotope features (intensity ratios, Gaussian isotope log-likelihood,
-  fine-structure M+1/M+2 mass-defect shifts, and pool-relative margins) with
-  calibrated ``[ABSENT]`` posteriors, arbitrary charge (``|z| >= 1``), ppm/Da
-  tolerances, and opt-in ``adduct="auto"`` (~6–8× faster than the legacy path,
-  improving average real LC-MS MS1-only top-1 accuracy by +4.0 percentage points
-  across four public LC-MS cohorts).
-- **Compact ``--no-spectral`` and multiply-charged MS/MS fallback:** Replaces
-  the four oversized legacy v0.3 LightGBM boosters (``num_leaves=1500–2000``,
-  426.7 MB uncompressed) with compact regularized boosters (``num_leaves=31``)
-  while preserving ``format_version=2`` compatibility.
+Replaced the optional 170 MB legacy compatibility download with a compact 3.2 MB public-library fallback bundle (~52× smaller) and added a fast compiled MS1-only / mass-only scoring engine.
 
 .. _update-2-0:
 
 Version 2.0.0 (26 November 2026)
 --------------------------------
 
-``msbuddy 2.0.0`` introduces the unified four-stage CPU engine
-(``format_version=5``, backward-compatible with ``format_version=4``) packaged
-as a single SHA-256-verified public-library bundle (``ml_v2.0.0.joblib``,
-21,430,196 bytes / 21.4 MB; trained on public libraries only, without commercial
-spectral libraries). It reuses the lossless ``v0.4.0`` formula databases
-(``formula_db_v0.4.0.msbdb`` and ``common_db_v0.4.0.msbdb``, 18.4 MB total),
-bringing the default download to **39.8 MB**.
-
-Key additions in 2.0.0:
-
-- **Stage 0–4 unified CPU architecture:** Exact-Mass Spectral Transformer with
-  joint isobaric-contrastive alignment (``ONNX``), two-pass compiled ``nogil``
-  Numba candidate generation + batched ``FormulaEncoderV3`` shortlisting, 48-d
-  compiled MS/MS physics with internal MS1–MS2 self-recalibration + 12-d
-  analytical MS1 isotope scoring, and FiLM-conditioned ``PureSetRerankerV3``
-  (``ONNX``) + ``LightGBM`` LambdaRank reranking with calibrated ``[ABSENT]``
-  posteriors.
-- **Shared-memory parallelism:** Direct ``int16`` streaming of ``.msbdb``
-  databases (~520 MB peak RSS) with ``ThreadPoolExecutor`` multi-threading when
-  ``parallel=True``.
-- **Opt-in multi-adduct disambiguation:** ``adduct="auto"`` ranks common
-  polarity-specific adducts and dimers jointly with Bayesian prevalence
-  log-priors while keeping known-adduct behavior unchanged.
-- **Batch FDR & signed delta-formula APIs:** ``estimate_batch_fdr()`` /
-  ``batch_q_value`` pool top-1 posterior errors across the full collection, and
-  ``annotate_delta_mass()`` / ``annotate_network_delta()`` provide signed
-  elemental-difference annotation for molecular networks.
-- **Compatibility fallback:** MS1-only, mass-only, multiply-charged, and
-  ``use_spectral=False`` queries lazily fall back to
-  ``ml_compatibility_v1.3.0.joblib`` on demand.
+Introduced the unified CPU spectral engine trained solely on public spectral libraries, shared-memory multi-threading (``parallel=True``), opt-in ``adduct="auto"``, batch FDR estimation (``estimate_batch_fdr()``), and molecular-network delta-mass utilities (:doc:`delta`).
 
 Version 1.4.1 (16 November 2026)
 --------------------------------

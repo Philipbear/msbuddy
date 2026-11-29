@@ -1,677 +1,501 @@
 Python API
--------------
+==========
 
-Version 1.0 changes several Python APIs. See the :doc:`migration` guide before
-upgrading from 0.x. Public formula compositions are dictionaries mapping
-supported element symbols to nonnegative integer counts.
+If you are upgrading from 0.x, see :doc:`migration` for API changes introduced in 1.0. Molecular formula compositions are represented as plain Python dictionaries mapping element symbols to nonnegative integer counts.
 
-Formula functions
-~~~~~~~~~~~~~~~~~
+Formula utilities
+-----------------
 
-For signed elemental changes between molecular-network nodes, including
-negative atom counts and adduct exchanges, see :doc:`delta`. Molecular
-``Formula`` objects continue to require nonnegative counts.
+For mass-difference and molecular-networking utilities, see :doc:`delta`.
 
 .. function:: read_formula(formula: str)
 
-   Parse a molecular formula string into an element-count dictionary. Supports
-   parentheses, component multipliers, and dot-separated components. A dot
-   separates components; it does not denote a fractional atom count. Invalid
-   syntax raises ``ValueError`` and unsupported elements raise
-   ``UnsupportedElementError``, a subclass of ``ValueError``.
+   Parse a molecular formula string into an element-count dictionary. Supports parentheses, multipliers, and dot-separated components. Invalid syntax raises ``ValueError`` and unsupported elements raise ``UnsupportedElementError``.
 
-   :returns: A dictionary containing nonzero element counts.
+   :returns: Dictionary of nonzero element counts.
 
 .. function:: formula_to_string(composition: Mapping[str, int])
 
-   Format an element-count dictionary as a formula string. Unsupported elements
-   and invalid atom counts raise errors.
+   Format an element-count dictionary as a standard formula string.
 
 .. function:: enumerate_subformulas(composition: Mapping[str, int])
 
-   Return a lazy iterator of element-count dictionaries, including the empty
-   composition. The number of results can grow rapidly with atom counts.
+   Return a lazy iterator over all subformulas of ``composition`` (including the empty composition). Because the number of subformulas grows rapidly with atom count, use ``itertools.islice`` when inspecting a sample.
 
 .. code-block:: python
 
    from itertools import islice
    from msbuddy import Formula, enumerate_subformulas, formula_to_string, read_formula
 
-   counts = read_formula('C6H12O6')
-   formula = Formula(counts)  # or Formula.from_string('C6H12O6')
+   counts = read_formula("C6H12O6")
+   formula = Formula(counts)  # or Formula.from_string("C6H12O6")
    print(formula.composition, formula.mass, formula_to_string(counts))
    print(list(islice(enumerate_subformulas(counts), 5)))
 
-``SUPPORTED_ELEMENTS`` contains the symbols C, H, Br, Cl, F, I, K, N, Na,
-O, P, and S. Counts must be nonnegative integers no greater than 32767.
-The helpers ``msbuddy.utils.read_formula_str`` and
-``msbuddy.utils.add_formula_str`` also validate these symbols.
+Supported element symbols (``SUPPORTED_ELEMENTS``) are C, H, Br, Cl, F, I, K, N, Na, O, P, and S, with nonnegative integer counts up to 32,767.
 
 .. function:: assign_subformula(ms2_mz, precursor_formula, adduct, ms2_tol=10, ppm=True, dbe_cutoff=0.0, allow_low_op=None)
 
-   Assign singly charged fragment formulas to an MS/MS spectrum. The precursor
-   may be a formula string or an element-count dictionary. Radical fragments
-   are considered and candidate subformulas are filtered by DBE and chemical
-   rules. Invalid formulas, unsupported elements and invalid adducts raise
-   errors, including when the peak list is empty.
+   Assign fragment formulas to an MS/MS peak list given a precursor formula and adduct. Considers both even-electron and radical fragments and filters by chemical rules.
 
-   :param ms2_mz: Sequence of MS/MS m/z values.
-   :param precursor_formula: Uncharged formula string or element-count mapping.
-   :param adduct: Adduct string, such as ``[M+H]+``.
-   :param ms2_tol: Fragment m/z tolerance, by default 10 ppm.
-   :param ppm: If false, use Da for the tolerance.
+   :param ms2_mz: Sequence of fragment *m/z* values.
+   :param precursor_formula: Neutral formula string or element-count mapping.
+   :param adduct: Adduct string, such as ``"[M+H]+"``.
+   :param ms2_tol: Fragment *m/z* tolerance (default: 10 ppm).
+   :param ppm: If ``True``, tolerance is in ppm; if ``False``, in Da.
    :param dbe_cutoff: Minimum double bond equivalent.
-   :param allow_low_op: Optional boolean controlling ``O < 2 * P`` relaxation.
-      Default ``None`` automatically relaxes the rule for database-backed
-      precursors.
-   :returns: A list of :class:`msbuddy.utils.SubformulaResult` objects. Use
-      each result's ``peak_index`` and ``formulas`` to inspect matches.
+   :param allow_low_op: Optional override for relaxing the ``O < 2 * P`` rule (default ``None`` relaxes automatically for database-backed precursors).
+   :returns: List of :class:`msbuddy.utils.SubformulaResult` objects.
 
 .. code-block:: python
 
    from msbuddy import assign_subformula
 
-   matches = assign_subformula([107.05, 149.02], {'C': 15, 'H': 16, 'O': 5},
-                               '[M+H]+', ms2_tol=0.02, ppm=False)
+   matches = assign_subformula(
+       [107.05, 149.02],
+       {"C": 15, "H": 16, "O": 5},
+       "[M+H]+",
+       ms2_tol=0.02,
+       ppm=False,
+   )
    for peak in matches:
        print(peak.peak_index, [match.formula for match in peak.formulas])
 
 Mass search functions
-~~~~~~~~~~~~~~~~~~~~~
+---------------------
 
-These searches include F, Cl, Br and I by default, alongside halogen-free
-formulas. Only when prior knowledge rules out halogens should you pass
-``halogen=False`` to the search method. Each method accepts its own halogen
-setting independently of the engine's annotation configuration.
+Direct database searches include halogens (F, Cl, Br, I) by default; pass ``halogen=False`` only when halogens can be excluded.
 
-.. function:: mass_to_formula (mass: float, mass_tol: float, ppm: bool, halogen: bool, dbe_cutoff: float, integer_dbe: bool)
+.. function:: mass_to_formula(mass: float, mass_tol: float = 10, ppm: bool = True, halogen: bool = True, dbe_cutoff: float = 0.0, integer_dbe: bool = True)
 
-   Convert a monoisotopic mass (neutral) to formula, return list of :class:`msbuddy.utils.FormulaResult`. This function relies on the global dependencies within the :class:`msbuddy.Msbuddy`. It works by database searching. Formula results are sorted by the absolute mass error.
+   Search the formula database for neutral formulas matching ``mass``, sorted by absolute mass error.
 
-   :param mass: float. Target neutral mass (indexed bins cover 0–1499.9 Da; queries above 1500 Da scan the database tail up to ~2164 Da).
-   :param mass_tol: float. The mass tolerance for searching. Default is 10 ppm.
-   :param ppm: bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da. Default is True.
-   :param halogen: bool. Include F, Cl, Br and I by default (True). Set False only when prior knowledge rules out halogens.
-   :param dbe_cutoff: float. The DBE cutoff for filtering out formula results. Default is 0.0.
-   :param integer_dbe: bool. If True, only return formulas with interger DBE values. Default is True.
-   :returns: A list of :class:`msbuddy.utils.FormulaResult` objects.
-
-Example Usage:
+   :param mass: Target neutral monoisotopic mass.
+   :param mass_tol: Mass tolerance (default: 10 ppm).
+   :param ppm: Use ppm if ``True``, Da if ``False``.
+   :param halogen: Include F, Cl, Br, and I (default: ``True``).
+   :param dbe_cutoff: Minimum DBE (default: 0.0).
+   :param integer_dbe: Require integer DBE values (default: ``True``).
+   :returns: List of :class:`msbuddy.utils.FormulaResult` objects.
 
 .. code-block:: python
 
    from msbuddy import Msbuddy
 
-   # create a Msbuddy object
    engine = Msbuddy()
-
-   # convert mass to formula
-   formula_list = engine.mass_to_formula(300.0000, 10, True, True, 0.0, True)
-
-   # print results
+   formula_list = engine.mass_to_formula(300.0000, mass_tol=10, ppm=True)
    for f in formula_list:
-      print(f.formula, f.mass_error, f.mass_error_ppm)
+       print(f.formula, f.mass_error, f.mass_error_ppm)
 
+.. function:: mz_to_formula(mz: float, adduct: str, mz_tol: float = 10, ppm: bool = True, halogen: bool = True, dbe_cutoff: float = 0.0, integer_dbe: bool = True)
 
-.. function:: mz_to_formula (mz: float, adduct: str, mz_tol: float, ppm: bool, halogen: bool, dbe_cutoff: float, integer_dbe: bool)
+   Search the formula database for formulas matching precursor ``mz`` and ``adduct``, sorted by absolute mass error.
 
-   Convert a m/z value to formula, return list of :class:`msbuddy.utils.FormulaResult`. This function relies on the global dependencies within the :class:`msbuddy.Msbuddy`. It works by database searching. Formula results are sorted by the absolute mass error.
-
-   :param mz: float. Target m/z value (database lookup covers up to ~2164 Da neutral mass; ``Msbuddy.annotate_formula()`` supports ``1 < mz < 5000``).
-   :param adduct: str. Precursor type string, e.g. "[M+H]+", "[M-H]-".
-   :param mz_tol: float. The m/z tolerance for searching. Default is 10 ppm.
-   :param ppm: bool. If True, the m/z tolerance is in ppm. If False, the m/z tolerance is in Da. Default is True.
-   :param halogen: bool. Include F, Cl, Br and I by default (True). Set False only when prior knowledge rules out halogens.
-   :param dbe_cutoff: float. The DBE cutoff for filtering out formula results. Default is 0.0.
-   :param integer_dbe: bool. If True, only return formulas with interger DBE values. Default is True.
-   :returns: A list of :class:`msbuddy.utils.FormulaResult` objects.
-
-Example Usage:
+   :param mz: Target precursor *m/z*.
+   :param adduct: Adduct string, such as ``"[M+H]+"`` or ``"[M-H]-"``.
+   :param mz_tol: *m/z* tolerance (default: 10 ppm).
+   :param ppm: Use ppm if ``True``, Da if ``False``.
+   :param halogen: Include F, Cl, Br, and I (default: ``True``).
+   :param dbe_cutoff: Minimum DBE (default: 0.0).
+   :param integer_dbe: Require integer DBE values (default: ``True``).
+   :returns: List of :class:`msbuddy.utils.FormulaResult` objects.
 
 .. code-block:: python
 
    from msbuddy import Msbuddy
 
-   # create a Msbuddy object
    engine = Msbuddy()
-
-   # convert mz to formula
-   formula_list = engine.mz_to_formula(300.0000, "[M+H]+", 10, True, True, 0.0, True)
-
-   # print results
+   formula_list = engine.mz_to_formula(300.0000, "[M+H]+", mz_tol=10, ppm=True)
    for f in formula_list:
-      print(f.formula, f.mass_error, f.mass_error_ppm)
+       print(f.formula, f.mass_error, f.mass_error_ppm)
 
+Core classes
+------------
 
+.. class:: msbuddy.Msbuddy(config: Union[MsbuddyConfig, None] = None)
 
-Classes
-~~~~~~~~~~~~~~~
-.. class:: msbuddy.Msbuddy (config: Union[MsbuddyConfig, None] = None)
+   Main formula annotation engine. Each instance maintains its own configuration and loaded data.
 
-   Main annotation engine. Instances maintain independent data and configuration.
-
-   :param config: :class:`msbuddy.MsbuddyConfig` object. Default is None.
+   :param config: Optional :class:`msbuddy.MsbuddyConfig` instance.
 
    .. attribute:: config
 
-      :class:`msbuddy.MsbuddyConfig` object. The configuration for the Msbuddy object.
+      Current :class:`msbuddy.MsbuddyConfig`.
 
    .. attribute:: data
 
-      A list of :class:`msbuddy.base.MetaFeature` objects. Data loaded into the :class:`msbuddy.Msbuddy` object.
+      List of loaded :class:`msbuddy.base.MetaFeature` objects.
 
-   .. method:: update_config (**kwargs)
+   .. method:: update_config(**kwargs)
 
-      Update selected settings while preserving the remaining configuration.
-      Database and model dependencies are reloaded only when ``data_dir`` or
-      ``data_files`` changes.
+      Update selected configuration options while keeping the rest unchanged. Databases and models reload only if ``data_dir`` or ``data_files`` changes.
 
-      :param kwargs: Attributes in :class:`msbuddy.MsbuddyConfig`.
-      :returns: None. The ``config`` attribute of the :class:`msbuddy.Msbuddy` object will be updated.
+   .. method:: load_usi(usi_list: Union[str, List[str]], adduct_list: Union[None, str, List[str]] = None)
 
-   .. method:: load_usi (usi_list: Union[str, List[str]], adduct_list: Union[None, str, List[str]] = None)
+      Load one or more USIs, replacing any currently loaded data.
 
-      Read USIs and replace the currently loaded data.
+   .. method:: load_mgf(mgf_file: str)
 
-      :param usi_list: str or List[str]. A single USI string or a sequence of USI strings.
-      :param adduct_list: str or List[str]. A single adduct string or a sequence of adduct strings, which will be applied to all USI strings accordingly.
-      :returns: None. A list of :class:`msbuddy.base.MetaFeature` objects will be stored in the ``data`` attribute of the :class:`msbuddy.Msbuddy` object.
+      Load an MGF file, replacing any currently loaded data. Repeated scans sharing an identifier are pooled automatically.
 
-   .. method:: load_mgf (mgf_file: str)
+   .. method:: add_data(data)
 
-      Read a single MGF file and replace the currently loaded data.
+      Append a :class:`msbuddy.base.MetaFeature` or iterable of features to ``engine.data``.
 
-      :param mgf_file: str. The path to the mgf file.
-      :returns: None. A list of :class:`msbuddy.base.MetaFeature` objects will be stored in the ``data`` attribute of the :class:`msbuddy.Msbuddy` object.
+   .. method:: clear_data()
 
-   .. method:: add_data (data)
+      Clear all loaded features from ``engine.data``.
 
-      Append one feature or an iterable of features to the loaded data.
+   .. method:: annotate_formula()
 
-      :param data: A :class:`msbuddy.base.MetaFeature` or iterable of features.
-      :returns: None. A list of :class:`msbuddy.base.MetaFeature` objects will be stored in the ``data`` attribute of the :class:`msbuddy.Msbuddy` object.
+      Run formula annotation on all loaded features, populating each feature's ``candidate_formula_list``.
 
-   .. method:: clear_data
+   .. method:: get_summary()
 
-      Clear the ``data`` attribute of the :class:`msbuddy.Msbuddy` object.
-
-      :returns: None. The ``data`` attribute of the :class:`msbuddy.Msbuddy` object will be cleared to None.
-
-   .. method:: annotate_formula
-
-      Perform formula annotation for loaded data.
-
-      :returns: None. The ``candidate_formula_list`` attribute of each :class:`msbuddy.base.MetaFeature` object in the ``data`` attribute of the :class:`msbuddy.Msbuddy` object will be updated.
-
-   .. method:: get_summary
-
-      Summarize the annotation results.
-
-      :returns: A list of Python dictionaries. Each dictionary contains the summary information for a single :class:`msbuddy.base.MetaFeature` object.
+      Return a list of summary dictionaries (one per feature) containing the top 5 formulas and confidence metrics.
 
    .. method:: estimate_batch_fdr(fdr_threshold=0.05)
 
-      Pool calibrated top-1 probabilities across the complete annotated collection.
-      Returns a ``BatchFDRResult`` with aligned ``posterior_error_probabilities``,
-      ``q_values`` and ``selected`` flags, plus selected count, expected false
-      discoveries and estimated FDR. Missing candidates remain unselected. Ties
-      are selected together. This does not change candidate rankings or their
-      probabilities. Call after ``annotate_formula()``; command-line annotation
-      writes the same global q-values to its summary before clearing the data.
+      Compute dataset-wide ``q_values`` and ``selected`` flags from the calibrated top-1 probabilities of all annotated features. Returns a ``BatchFDRResult``. Call after ``annotate_formula()``.
 
-      These are model-based estimates whose accuracy depends on calibration
-      and domain match, not a distribution-free FDR guarantee. The standalone
-      ``msbuddy.estimate_batch_fdr(probabilities, fdr_threshold=0.05)`` accepts
-      one calibrated top-formula probability per query, or ``None`` for no
-      annotation. Do not renormalize away absent-answer probability.
-
-
-Example Usage:
+      A standalone ``msbuddy.estimate_batch_fdr(probabilities, fdr_threshold=0.05)`` helper is also available.
 
 .. code-block:: python
 
    from msbuddy import Msbuddy
 
-   # create a Msbuddy object with default configuration
    engine = Msbuddy()
-
-   # load some data here
    engine.load_mgf("demo.mgf")
-   # add custom data (List[MetaFeature])
-   engine.add_data(...)
+   engine.update_config(ms_instr="fticr", timeout_secs=100)
+   engine.annotate_formula()
+   summary = engine.get_summary()
 
-   # clear data
-   engine.clear_data()
+.. class:: msbuddy.MsbuddyConfig(ms_instr=None, ppm=True, ms1_tol=5, ms2_tol=10, halogen=True, parallel=False, n_cpu=-1, timeout_secs=300, batch_size=1000, element_ranges=None, isotope_bin_mztol=0.02, max_isotope_cnt=4, rel_int_denoise_cutoff=0.01, top_n_per_50_da=6, data_dir=None, data_files=None, max_candidates=None, use_spectral=True)
 
-   # update configuration
-   engine.update_config(ms_instr="fticr", halogen=True, timeout_secs=100)
+   Configuration container for :class:`msbuddy.Msbuddy`.
 
-
-.. class:: msbuddy.MsbuddyConfig (ms_instr=None, ppm=True, ms1_tol=5, ms2_tol=10, halogen=True, parallel=False, n_cpu=-1, timeout_secs=300, batch_size=1000, element_ranges=None, isotope_bin_mztol=0.02, max_isotope_cnt=4, rel_int_denoise_cutoff=0.01, top_n_per_50_da=6, data_dir=None, data_files=None, max_candidates=None, use_spectral=True)
-
-   It is a class to store all the configurations for **msbuddy**. Annotation is
-   strictly prior-free (no ``prior_mode`` parameter).
-
-   :param ms_instr: str. Instrument family for mass tolerances and optional spectral metadata: "orbitrap", "fticr" or "tof" ("qtof" and "timstof" are aliases). Default None uses ``ppm``, ``ms1_tol`` and ``ms2_tol``.
-   :param use_spectral: bool. Use the ``v2.1`` CPU spectral engine for MS/MS queries (default True). False uses the compatibility fallback rankers.
-   :param ppm: bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da. Default is True.
-   :param ms1_tol: float. The mass tolerance for MS1 spectra. Default is 5 ppm.
-   :param ms2_tol: float. The mass tolerance for MS/MS spectra. Default is 10 ppm.
-   :param halogen: bool. Include F, Cl, Br and I by default (True). Set False only when prior knowledge rules out halogens.
-   :param parallel: bool. If True, the annotation is performed in parallel (shared-memory thread pool for ``v2.1`` MS/MS; process pool for compatibility fallback). Default is False.
-   :param n_cpu: int. The number of CPUs to use. Default is -1, which means all available CPUs.
-   :param timeout_secs: float. The timeout in seconds for each query. Default is 300 seconds.
-   :param batch_size: int. The batch size for formula annotation; a larger batch size takes more memory. Default is 1000.
-   :param element_ranges: Mapping of supported element symbols to inclusive
-      ``(minimum, maximum)`` pairs. Defaults to ``C:(0,150), H:(0,300),
-      N:(0,30), O:(0,50), F:(0,80), Cl:(0,15), Br:(0,10), I:(0,10), P:(0,10),
-      S:(0,15), K:(0,0), Na:(0,0)``. Unspecified elements retain their defaults.
-      Nonzero halogen ranges require ``halogen=True``.
-   :param isotope_bin_mztol: float. The mass tolerance for MS1 isotope binning, in Da. Default is 0.02 Da.
-   :param max_isotope_cnt: int. The maximum number of isotopes to consider. Default is 4.
-   :param rel_int_denoise_cutoff: float. The cutoff for relative intensity denoising. Default is 0.01 (1%).
-   :param top_n_per_50_da: int. The maximum number of fragments to reserve in every 50 Da. Default is 6.
-   :param data_dir: str or Path, optional. Directory containing database and model assets.
-   :param data_files: Mapping, optional. Custom filenames or paths for ``common_db``, ``formula_db``, ``ml_model``, and ``ml_compatibility``.
-   :param max_candidates: int, optional. Maximum candidates kept per query. Default ``None`` uses ``80`` in ``v2.1`` (``50/50/25/75`` in ``use_spectral=False`` compatibility mode, or ``350`` for legacy bundles).
-
-Example Usage:
+   :param ms_instr: Instrument type: ``"orbitrap"``, ``"tof"`` (aliases: ``"qtof"``, ``"timstof"``), ``"fticr"``, or ``None`` for custom tolerances.
+   :param ppm: Use ppm tolerances if ``True``, Da if ``False`` (default: ``True``).
+   :param ms1_tol: MS1 mass tolerance (default: 5 ppm).
+   :param ms2_tol: MS2 mass tolerance (default: 10 ppm).
+   :param halogen: Search F, Cl, Br, and I (default: ``True``).
+   :param parallel: Enable multi-CPU execution (default: ``False``).
+   :param n_cpu: Number of CPUs when ``parallel=True`` (``-1`` uses all available CPUs).
+   :param timeout_secs: Per-query timeout in seconds (default: 300).
+   :param batch_size: Features processed per batch (default: 1000).
+   :param element_ranges: Optional dictionary of inclusive ``(min, max)`` atom-count limits per element.
+   :param isotope_bin_mztol: MS1 isotope peak binning window in Da (default: 0.02).
+   :param max_isotope_cnt: Maximum number of MS1 isotope peaks to extract (default: 4).
+   :param rel_int_denoise_cutoff: Relative intensity cutoff for MS/MS denoising (default: 0.01).
+   :param top_n_per_50_da: Maximum MS/MS fragments kept per 50 Da window (default: 6).
+   :param data_dir: Optional directory for database and model files.
+   :param data_files: Optional mapping of custom filenames/paths for ``common_db``, ``formula_db``, ``ml_model``, and ``ml_compatibility``.
+   :param max_candidates: Maximum candidates retained per query (default ``None`` uses 80).
+   :param use_spectral: Use the default MS/MS spectral engine (default: ``True``); set ``False`` for compatibility fallback mode.
 
 .. code-block:: python
 
-    from msbuddy import Msbuddy, MsbuddyConfig
+   from msbuddy import Msbuddy, MsbuddyConfig
 
-    # create a MsbuddyConfig object
-    msb_config = MsbuddyConfig(
-        ms_instr="orbitrap",
-        halogen=True,
-        element_ranges={"C": (0, 40), "Cl": (0, 2)},
-        timeout_secs=100)
+   msb_config = MsbuddyConfig(
+       ms_instr="orbitrap",
+       element_ranges={"C": (0, 40), "Cl": (0, 2)},
+       timeout_secs=100,
+   )
+   msb_engine = Msbuddy(msb_config)
 
-    # create a Msuddy object with the specified configuration
-    msb_engine = Msbuddy(msb_config)
+.. class:: msbuddy.base.Spectrum(mz_array, int_array)
 
+   Represents a mass spectrum with matching *m/z* and intensity NumPy arrays.
 
-
-.. class:: msbuddy.base.Spectrum (mz_array, int_array)
-
-    A class to represent a mass spectrum.
-
-   :param mz_array: A numpy array of m/z values.
-   :param int_array: A numpy array of intensity values.
+   :param mz_array: NumPy array of *m/z* values.
+   :param int_array: NumPy array of intensity values.
 
    .. attribute:: mz_array
 
-      A numpy array of m/z values.
+      NumPy array of *m/z* values.
 
    .. attribute:: int_array
 
-      A numpy array of intensity values.
+      NumPy array of intensity values.
 
-Example usage:
+.. class:: msbuddy.base.Formula(composition, charge=0, mass=None, isotope=0)
 
-.. code-block:: python
+   Represents a molecular formula.
 
-    import numpy as np
-    from msbuddy.base import Spectrum
-
-    mz_array = np.array([100, 200, 300, 400, 500])
-    int_array = np.array([10, 20, 30, 40, 50])
-    spectrum = Spectrum(mz_array, int_array)
-
-
-
-.. class:: msbuddy.base.Formula (composition, charge=0, mass=None, isotope=0)
-
-    A class to represent a molecular formula.
-
-   :param composition: Mapping from element symbols to nonnegative integer counts.
-   :param charge: int. The charge of the molecular formula; defaults to zero.
-   :param mass: float. The exact mass of the molecular formula. Default is None, exact mass will be calculated.
-   :param isotope: int. The isotopologue of the formula (e.g., 1 for M+1). Default is 0, which means M+0.
-
+   :param composition: Element-count dictionary with nonnegative integer values.
+   :param charge: Formal charge (default: 0).
+   :param mass: Optional precomputed exact mass.
+   :param isotope: Isotopologue offset (0 for M+0, 1 for M+1, etc.).
 
    .. classmethod:: from_string(formula, charge=0)
 
-      Construct a formula from a molecular formula string.
+      Create a ``Formula`` from a formula string.
 
    .. attribute:: composition
 
-      A new dictionary containing the nonzero element counts. Array storage is
-      an internal implementation detail.
+      Dictionary of nonzero element counts.
 
    .. attribute:: charge
 
-      int. The charge of the molecular formula.
+      Integer charge.
 
    .. attribute:: mass
 
-      float. The exact mass of the molecular formula.
+      Exact monoisotopic mass.
 
    .. attribute:: isotope
 
-      int. The isotopologue of the formula.
+      Isotopologue index.
 
    .. attribute:: dbe
 
-      float. The double bond equivalent (DBE) of the formula.
+      Double bond equivalent (DBE).
 
+.. class:: msbuddy.base.Adduct(string: Union[str, None], pos_mode: bool, report_invalid: bool = False)
 
+   Represents an ion adduct.
 
-.. class:: msbuddy.base.Adduct (string: Union[str, None], pos_mode: bool, report_invalid: bool)
-
-    A class to represent an adduct type. Malformed adducts use the default
-    unless ``report_invalid=True``. Unsupported elements always raise
-    ``UnsupportedElementError``.
-
-   :param string: str. The adduct type. Default is [M+H]+ for positive mode and [M-H]- for negative mode.
-   :param pos_mode: bool. True for positive mode and False for negative mode.
-   :param report_invalid: bool. If True, an error will be raised if the input adduct type cannot be parsed. If False, the default adduct type will be used. Default is False.
-
+   :param string: Adduct string (defaults to ``[M+H]+`` or ``[M-H]-`` when ``None``).
+   :param pos_mode: ``True`` for positive mode, ``False`` for negative mode.
+   :param report_invalid: Raise an error on unparseable adducts if ``True`` (otherwise falls back to the default adduct).
 
    .. attribute:: string
 
-      str. The adduct type.
+      Adduct string.
 
    .. attribute:: pos_mode
 
-      bool. True for positive mode and False for negative mode.
+      Ionization polarity flag.
 
    .. attribute:: charge
 
-      int. The charge of the adduct.
+      Signed ion charge.
 
    .. attribute:: m
 
-      int. The count of multimer (M) in the adduct. e.g. [M+H]+ has m=1, [2M+H]+ has m=2.
+      Multimer count (1 for monomers such as ``[M+H]+``, 2 for dimers such as ``[2M+H]+``).
 
    .. attribute:: net_formula
 
-      :class:`msbuddy.base.Formula` object describing the net change. Its
-      ``composition`` can contain negative counts; for example, [M+H-H2O]+
-      has ``{'H': -1, 'O': -1}``.
+      :class:`msbuddy.base.Formula` representing the net elemental change added to ``m`` neutral molecules.
 
+.. class:: msbuddy.base.ProcessedMS1(mz: float, raw_spec: Spectrum, charge: int, mz_tol: float, ppm: bool, isotope_bin_mztol: float, max_isotope_cnt: int)
 
-
-.. class:: msbuddy.base.ProcessedMS1 (mz: float, raw_spec: Spectrum, charge: int, mz_tol: float, ppm: bool, isotope_bin_mztol: float, max_isotope_cnt: int)
-
-    A class to represent a processed MS1 spectrum, for MS1 isotopic pattern extraction.
-
-   :param mz: float. Precursor ion m/z.
-   :param raw_spec: :class:`msbuddy.base.Spectrum` object. Raw MS1 spectrum.
-   :param charge: int. Precursor ion charge.
-   :param mz_tol: float. The mass tolerance for MS1 spectra.
-   :param ppm: bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da.
-   :param isotope_bin_mztol: float. The mass tolerance for MS1 isotope binning, in Da.
-   :param max_isotope_cnt: int. The maximum number of isotopes to consider.
-
+   Extracted MS1 isotopic pattern for a precursor ion.
 
    .. attribute:: mz_tol
 
-      float. The mass tolerance for MS1 spectra.
+      MS1 tolerance used during extraction.
 
    .. attribute:: ppm
 
-      bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da.
+      Whether ``mz_tol`` is in ppm.
 
    .. attribute:: idx_array
 
-      A numpy array of raw indices of selected peaks.
+      Indices of selected peaks in the raw spectrum.
 
    .. attribute:: mz_array
 
-      A numpy array of m/z values of selected peaks.
+      *m/z* values of selected isotope peaks.
 
    .. attribute:: int_array
 
-      A numpy array of intensity values of selected peaks.
+      Intensities of selected isotope peaks.
 
+.. class:: msbuddy.base.ProcessedMS2(mz: float, raw_spec: Spectrum, mz_tol: float, ppm: bool, rel_int_denoise_cutoff: float, top_n_per_50_da: int, charge: int = 1)
 
-
-.. class:: msbuddy.base.ProcessedMS2 (mz: float, raw_spec: Spectrum, mz_tol: float, ppm: bool, rel_int_denoise_cutoff: float, top_n_per_50_da: int, charge: int = 1)
-
-    A class to represent a processed MS/MS spectrum, for MS/MS preprocessing (deprecursor, denoise, reserve top N fragments).
-
-   :param mz: float. Precursor ion m/z.
-   :param raw_spec: :class:`msbuddy.base.Spectrum` object. Raw MS/MS spectrum.
-   :param mz_tol: float. The mass tolerance for MS/MS spectra.
-   :param ppm: bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da.
-   :param rel_int_denoise_cutoff: float. The cutoff for relative intensity denoising.
-   :param top_n_per_50_da: int. The maximum number of fragments to reserve in every 50 Da.
-   :param charge: int. The precursor ion charge; defaults to 1.
+   Preprocessed MS/MS spectrum (precursor removed, denoised, and windowed).
 
    .. attribute:: mz_tol
 
-      float. The mass tolerance for MS/MS spectra.
+      MS2 tolerance.
 
    .. attribute:: ppm
 
-      bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da.
+      Whether ``mz_tol`` is in ppm.
 
    .. attribute:: idx_array
 
-      A numpy array of raw indices of selected peaks.
+      Indices of retained peaks in the raw spectrum.
 
    .. attribute:: mz_array
 
-      A numpy array of m/z values of selected peaks.
+      *m/z* values of retained fragments.
 
    .. attribute:: int_array
 
-      A numpy array of intensity values of selected peaks.
+      Intensities of retained fragments.
 
    .. method:: normalize_intensity(method: str)
 
-      Normalize the intensity of the MS/MS spectrum.
+      Normalize intensities using ``"sum"`` or ``"max"``.
 
-      :param method: str. The normalization method, either "sum" or "max".
-      :returns: None. The ``int_array`` attribute of the :class:`msbuddy.base.ProcessedMS2` object will be updated.
+.. class:: msbuddy.base.MS2Explanation(idx_array, explanation_list: List[Union[Formula, None]])
 
-
-
-.. class:: msbuddy.base.MS2Explanation (idx_array, explanation_list: List[Union[Formula, None]])
-
-    A class to represent MS/MS explanation.
-
-   :param idx_array: numpy array. The indices of the fragments.
-   :param explanation_list: A list of :class:`msbuddy.base.Formula` objects. The explanations for the fragments.
+   Fragment subformula assignments for a candidate formula.
 
    .. attribute:: idx_array
 
-      A numpy array of the indices of the fragments being explained.
+      Indices of explained fragment peaks.
 
    .. attribute:: explanation_list
 
-      A list of :class:`msbuddy.base.Formula` objects. The explanations for the fragments.
+      List of assigned :class:`msbuddy.base.Formula` objects (or ``None`` for unexplained peaks).
 
+.. class:: msbuddy.base.CandidateFormula(formula: Formula, charged_formula: Union[Formula, None] = None, mz_error: Union[float, None] = None, exp_ms2_sum_int: Union[float, None] = None, ms2_raw_explanation: Union[MS2Explanation, None] = None, db_existed: bool = False, optimal_formula: bool = False, ms2_refined_explanation: Union[MS2Explanation, None] = None)
 
-
-.. class:: msbuddy.base.CandidateFormula (formula: Formula, charged_formula: Union[Formula, None] = None, mz_error: Union[float, None] = None, exp_ms2_sum_int: Union[float, None] = None, ms2_raw_explanation: Union[MS2Explanation, None] = None, db_existed: bool = False, optimal_formula: bool = False, ms2_refined_explanation: Union[MS2Explanation, None] = None)
-
-    A class to represent a candidate formula.
-
-   :param formula: :class:`msbuddy.base.Formula` object. The candidate formula (in neutral form).
-   :param charged_formula: :class:`msbuddy.base.Formula` object. The candidate formula (in charged form).
-   :param mz_error: float. Precursor m/z error in ppm or Da, depending on configuration.
-   :param exp_ms2_sum_int: float. Summed intensity of explained MS/MS peaks.
-   :param ms2_raw_explanation: :class:`msbuddy.base.MS2Explanation` object. The MS/MS explanation for the candidate formula.
-   :param db_existed: bool. Whether the neutral formula exists in the formula database.
-   :param optimal_formula: bool. Reserved flag for refined subformula assignment.
-   :param ms2_refined_explanation: :class:`msbuddy.base.MS2Explanation` object, optional.
+   A single ranked candidate formula for a feature.
 
    .. attribute:: formula
 
-      :class:`msbuddy.base.Formula` object. The candidate formula (in neutral form).
+      Neutral :class:`msbuddy.base.Formula`.
 
    .. attribute:: charged_formula
 
-      :class:`msbuddy.base.Formula` object. The candidate formula (in charged form).
+      Charged ion :class:`msbuddy.base.Formula`.
 
    .. attribute:: mz_error
 
-      float or None. Precursor m/z error in ppm or Da, depending on configuration.
+      Precursor *m/z* error (ppm or Da, matching config).
 
    .. attribute:: exp_ms2_sum_int
 
-      float or None. Summed intensity of explained MS/MS peaks.
+      Summed intensity of explained MS/MS peaks.
 
    .. attribute:: db_existed
 
-      bool. Whether the neutral formula exists in the formula database.
+      Whether the neutral formula is present in the formula database.
 
    .. attribute:: adduct
 
-      :class:`msbuddy.base.Adduct` or None. Adduct associated with this candidate (populated in ``adduct="auto"`` or ``v2`` runs).
+      :class:`msbuddy.base.Adduct` associated with this candidate.
 
    .. attribute:: ms1_isotope_similarity
 
-      float. The isotope similarity between the candidate formula and the MS1 isotopic pattern.
+      Similarity between theoretical and observed MS1 isotope patterns.
 
    .. attribute:: ms2_raw_explanation
 
-      :class:`msbuddy.base.MS2Explanation` object. The MS/MS explanation for the candidate formula.
+      :class:`msbuddy.base.MS2Explanation` for this candidate.
 
    .. attribute:: estimated_prob
 
-      float. The estimated formula probability predicted by the annotation model.
+      Raw model-estimated formula probability.
 
    .. attribute:: normed_estimated_prob
 
-      float. Formula probability retaining mass for an absent answer. The
-      reported candidates need not sum to one.
+      Calibrated formula probability (retaining probability mass for an absent answer).
 
    .. attribute:: posterior_error_probability
 
-      float or None. One minus this candidate's calibrated probability; None
-      before probability calculation. This is an individual error estimate.
+      Estimated error probability (``1 - normed_estimated_prob``).
 
    .. attribute:: estimated_fdr
 
-      float. Model-based expected false fraction among this spectrum's candidate
-      prefix through this rank. At rank one, equal to ``posterior_error_probability``.
-      This legacy field does not pool annotations across spectra; use
-      ``Msbuddy.estimate_batch_fdr`` for that purpose. See :ref:`update-2-1` and
-      :doc:`models` for confidence details and validation limits.
+      Within-spectrum expected false fraction through this rank (equals ``posterior_error_probability`` at rank 1).
 
+.. function:: msbuddy.base.pool_ms2_spectra(spectra: Sequence[Spectrum], ppm: bool = True, ms2_tol: float = 10.0)
 
+   Merge multiple MS/MS :class:`msbuddy.base.Spectrum` objects into a single centroided spectrum by intensity-weighted *m/z* averaging and summed intensities within ``ms2_tol``.
 
-.. function:: msbuddy.base.pool_ms2_spectra (spectra: Sequence[Spectrum], ppm: bool = True, ms2_tol: float = 10.0)
+   :returns: Merged :class:`msbuddy.base.Spectrum` or ``None``.
 
-   Pool multiple MS/MS :class:`msbuddy.base.Spectrum` objects into a single
-   centroided spectrum by intensity-weighted m/z averaging and summed peak
-   intensities within ``ms2_tol``.
+.. class:: msbuddy.base.MetaFeature(identifier: Union[str, int], mz: float, charge: int, rt: Union[float, None] = None, adduct: Union[str, None] = None, ms1: Union[Spectrum, None] = None, ms2: Union[Spectrum, Sequence[Spectrum], None] = None, instrument=None, collision_energy=None, collision_energy_unit=None)
 
-   :param spectra: Sequence of :class:`msbuddy.base.Spectrum` objects.
-   :param ppm: bool. If True, ``ms2_tol`` is in ppm; otherwise Da. Default True.
-   :param ms2_tol: float. Peak-merging tolerance. Default 10.0.
-   :returns: :class:`msbuddy.base.Spectrum` or None.
+   Represents a metabolic feature and its spectra.
 
-
-
-.. class:: msbuddy.base.MetaFeature (identifier: Union[str, int], mz: float, charge: int, rt: Union[float, None] = None, adduct: Union[str, None] = None, ms1: Union[Spectrum, None] = None, ms2: Union[Spectrum, Sequence[Spectrum], None] = None, instrument=None, collision_energy=None, collision_energy_unit=None)
-
-    A class to represent a metabolic feature.
-
-   :param identifier: str or int. A unique identifier for the metabolic feature.
-   :param mz: float. Precursor ion m/z (``1 < mz < 5000`` for ``v2`` annotation).
-   :param charge: int. Precursor ion charge (``|z| >= 1``; ``|z| >= 2`` runs natively in ``v2.1`` MS/MS).
-   :param rt: float. Retention time in seconds. Default is None.
-   :param adduct: str. Adduct type. If omitted, defaults to ``[M+H]+`` / ``[M-H]-`` for ``|z| == 1`` or ``[M±|z|H]|z|±`` for ``|z| >= 2``. Pass ``"auto"`` for multi-adduct disambiguation (``|z| == 1`` and ``|z| == 2``).
-   :param ms1: :class:`msbuddy.base.Spectrum` object. MS1 spectrum containing the isotopic pattern information. Default is None.
-   :param ms2: :class:`msbuddy.base.Spectrum` or sequence of :class:`msbuddy.base.Spectrum` objects for multi-spectrum pooling. Default is None.
-   :param instrument: Acquisition family ("orbitrap" or "tof"; "qtof" and "timstof" map to "tof"). Supplies model metadata without changing configured mass tolerances.
-   :param collision_energy: Energy string with units, or a numeric value with ``collision_energy_unit``. Unknown and stepped energies are masked.
-   :param collision_energy_unit: "ev" or "nce" for numeric energy values. Default is None.
+   :param identifier: Unique feature identifier.
+   :param mz: Precursor *m/z*.
+   :param charge: Signed precursor charge (for example, ``1``, ``-1``, ``2``).
+   :param rt: Optional retention time in seconds.
+   :param adduct: Optional adduct string (defaults to ``[M+H]+`` / ``[M-H]-``, or pass ``"auto"``).
+   :param ms1: Optional MS1 :class:`msbuddy.base.Spectrum`.
+   :param ms2: Optional MS/MS :class:`msbuddy.base.Spectrum` or list of spectra to pool.
+   :param instrument: Optional per-feature instrument family (``"orbitrap"`` or ``"tof"``).
+   :param collision_energy: Optional energy string with units (e.g., ``"20 eV"``, ``"30 nce"``) or numeric value with ``collision_energy_unit``.
+   :param collision_energy_unit: ``"ev"`` or ``"nce"`` when ``collision_energy`` is numeric.
 
    .. attribute:: identifier
 
-      str. The unique identifier for the metabolic feature.
+      Feature identifier.
 
    .. attribute:: mz
 
-      float. Precursor ion m/z.
+      Precursor *m/z*.
 
    .. attribute:: charge
 
-      int. Precursor ion charge.
+      Signed precursor charge.
 
    .. attribute:: rt
 
-      float. Retention time in seconds.
+      Retention time in seconds.
 
    .. attribute:: adduct
 
-      :class:`msbuddy.base.Adduct` object representing the adduct type.
+      :class:`msbuddy.base.Adduct` object.
 
    .. attribute:: ms1_raw
 
-      :class:`msbuddy.base.Spectrum` object. Raw MS1 spectrum.
+      Raw MS1 :class:`msbuddy.base.Spectrum`.
 
    .. attribute:: ms2_raw
 
-      :class:`msbuddy.base.Spectrum` object. Raw (or pooled) MS/MS spectrum.
+      Raw (or pooled) MS/MS :class:`msbuddy.base.Spectrum`.
 
    .. attribute:: ms2_spectra
 
-      List of :class:`msbuddy.base.Spectrum` objects stored for multi-spectrum MS/MS pooling.
+      List of input MS/MS :class:`msbuddy.base.Spectrum` objects when multiple scans are provided.
 
    .. attribute:: ms1_processed
 
-      :class:`msbuddy.base.ProcessedMS1` object. Processed MS1 spectrum.
+      :class:`msbuddy.base.ProcessedMS1` object.
 
    .. attribute:: ms2_processed
 
-      :class:`msbuddy.base.ProcessedMS2` object. Processed MS/MS spectrum.
+      :class:`msbuddy.base.ProcessedMS2` object.
 
    .. attribute:: candidate_formula_list
 
-      A list of :class:`msbuddy.base.CandidateFormula` objects. Candidate formulas generated for the metabolic feature.
+      Ranked list of :class:`msbuddy.base.CandidateFormula` objects after annotation.
 
+.. class:: msbuddy.utils.FormulaResult(formula: str, mass: float, t_mass: float)
 
-
-.. class:: msbuddy.utils.FormulaResult (formula: str, mass: float, t_mass: float)
-
-    FormulaResult class, for API output usage.
-
-   :param formula: str. The molecular formula string.
-   :param mass: float. The exact mass of the formula
-   :param t_mass: float. The target mass.
+   Result item returned by mass search and subformula assignment functions.
 
    .. attribute:: formula
 
-      str. The molecular formula string.
+      Molecular formula string.
 
    .. attribute:: mass
 
-      float. The calculated mass or m/z of the formula.
+      Calculated mass or *m/z*.
 
    .. attribute:: target_mass
 
-      float. The input mass or m/z used for the search.
+      Query mass or *m/z*.
 
    .. attribute:: mass_error
 
-      float. Mass error (Da) between the formula and the target mass.
+      Mass error in Da.
 
    .. attribute:: mass_error_ppm
 
-      float. Mass error in ppm.
+      Mass error in ppm.
 
+.. class:: msbuddy.utils.SubformulaResult(idx: int, subform_list: List[FormulaResult])
 
-.. class:: msbuddy.utils.SubformulaResult (idx: int, subform_list: List[FormulaResult])
-
-    SubformulaResult class, for API output usage.
-
-   :param idx: int. The index of the fragment ion.
-   :param subform_list: List[FormulaResult]. A list of :class:`msbuddy.utils.FormulaResult` objects.
+   Fragment subformula matches for one MS/MS peak.
 
    .. attribute:: peak_index
 
-      Index of the fragment peak in the input m/z sequence.
+      Index of the peak in the input *m/z* list.
 
    .. attribute:: formulas
 
-      Formula matches for the peak, as :class:`msbuddy.utils.FormulaResult` objects.
+      List of matching :class:`msbuddy.utils.FormulaResult` objects.
 
    .. attribute:: idx
 
@@ -680,3 +504,11 @@ Example usage:
    .. attribute:: subform_list
 
       Alias of ``formulas``.
+
+Additional utilities
+--------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   delta
