@@ -9,17 +9,26 @@ load the relevant modules on demand. The main annotation workflow is organized
 as follows:
 
 * ``load.py`` reads input spectra and loads the formula databases and models.
-* ``base.py`` defines formulas, spectra, adducts, and metabolic features.
+* ``base.py`` defines formulas, spectra, adducts, multi-spectrum pooling, and metabolic features.
 * ``main.py`` coordinates preprocessing, candidate generation, subformula
   assignment, ranking, and batching.
+* ``_database.py`` reads and writes lossless ``.msbdb`` archives.
+* ``_fast_db.py`` and ``_subformula.py`` implement compiled Numba database
+  lookup, fragmentation DAG subformula assignment, and Stage-2 scoring.
+* ``_v2_engine.py`` and ``_ms1_v2_engine.py`` run the ``v2.1`` ONNX/LightGBM
+  spectral engine and the compiled ``ms1_v2`` engine.
+* ``_acquisition.py`` normalizes instrument and collision-energy metadata.
 * ``query.py`` searches the formula databases, and ``cand.py`` builds and
   refines candidate formulas.
-* ``ml.py`` computes model features, predicts probabilities, and estimates FDR.
+* ``ml.py`` and ``confidence.py`` run compatibility scoring, probability
+  calibration, and batch FDR estimation.
+* ``delta.py`` provides signed delta-formula search and network propagation.
 * ``export.py`` writes results, while ``main_cmd.py`` provides the command line.
 * ``utils.py`` contains formula parsing and enumeration utilities.
 
-The ``tests`` directory contains regression tests, and ``demo`` provides sample
-input.
+The ``tests`` directory contains the regression and end-to-end test suite
+(``tests/e2e/``), ``scripts`` contains reproducible database and verification
+utilities, and ``demo`` provides sample input.
 
 Tests
 -----
@@ -29,8 +38,9 @@ Install the project dependencies, then run from the repository root::
    python -m unittest discover -s tests -v
 
 The regression tests use synthetic inputs and do not download the databases or
-models. A full annotation run also requires the database files and LightGBM, as
-described in the installation and quick-start guides.
+models. A full annotation run also requires the ``v1.0`` database files,
+``onnxruntime``, and ``lightgbm``, as described in the installation and
+quick-start guides.
 
 GitHub Actions are currently disabled for this repository. If Actions are
 re-enabled, the ``Tests`` workflow runs only when started manually from the

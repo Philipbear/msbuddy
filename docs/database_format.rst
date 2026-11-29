@@ -1,27 +1,35 @@
 Lossless formula database format
 ================================
 
-The current databases use lossless indexed storage. Version 0.4.0 changes
-compression and block size while preserving formula rows, masses, indexes,
-ordering and duplicates. Every decoded array retains its dtype and shape,
-including the original IEEE 754 mass bits. Sizes and validation results are
-in :ref:`update-1-4` and :ref:`update-1-3`.
+The current ``v1.0`` databases (``formula_db_v1.0.msbdb`` and
+``common_db_v1.0.msbdb``) use lossless indexed storage. ``formula_db_v1.0.msbdb``
+contains 4,192,225 formula rows (1,503,275 ``basic`` and 2,688,950 ``halogen``)
+after purging 83,290 DBE- and SENIOR-invalid entries, with expanded element
+ceilings (``C<=150, H<=300, N<=30, O<=50, F<=80``) and PFAS/glycan coverage.
+``common_db_v1.0.msbdb`` stores polarity-independent ``common_fragment``
+(12,110 rows) and ``common_loss`` (16,522 rows) tables along with continuous
+``float32`` empirical log-frequency weight arrays (``common_fragment_weights``
+and ``common_loss_weights``). Every decoded array retains its dtype and shape,
+including the original IEEE 754 mass bits. Sizes and validation results are in
+:ref:`update-2-1`, :ref:`update-1-4`, and :ref:`update-1-3`.
 
 Storage and loading
 -------------------
 
 The ``.msbdb`` files are deterministic ZIP archives containing a versioned
-JSON manifest and independently compressed blocks. Version 0.4.0 uses
-8,192-row LZMA blocks for the formula database. The manifest records the
+JSON manifest and independently compressed blocks. Version 1.0 uses
+4,096-row Deflate (``ZIP_DEFLATED``) blocks for both databases (historically,
+``0.4.0`` used 8,192-row LZMA blocks). The manifest records the
 arrays, dtypes, dimensions, block layout and SHA-256 checksums.
 
 Integer formula columns use the smallest exact unsigned representation
 after subtracting a stored column offset. Constant columns require no row
 payload. Floating-point arrays use an exact fixed-point representation only
 when the writer proves that decoding restores every original bit; other
-values use their original bytes. This includes an exact fallback for values
-outside the fixed-point grid, signed zero and nonfinite bit patterns. Masses
-are never recalculated from molecular formulas or new atomic mass constants.
+values use their original bytes (including ``byte-xor`` encoding for index
+arrays and exact fallback for values outside the fixed-point grid, signed zero,
+and nonfinite bit patterns). Masses are never recalculated from molecular
+formulas or new atomic mass constants.
 
 The reader loads the small mass and index arrays into memory and decodes
 formula rows on demand. Its block-payload cache is bounded at 32 MiB per

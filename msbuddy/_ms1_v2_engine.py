@@ -37,8 +37,9 @@ from msbuddy._v2_engine import (
     AUTO_ADDUCT_LOG_PRIORS,
     AUTO_ADDUCTS_NEG,
     AUTO_ADDUCTS_POS,
+    _auto_adducts_for_charge,
 )
-from msbuddy.base import Adduct, CandidateFormula, Formula
+from msbuddy.base import Adduct, CandidateFormula, Formula, ProcessedMS1
 
 MS1_V2_FORMAT_VERSION = 1
 MASS_FEAT_DIM = 79
@@ -341,17 +342,13 @@ def _prepare_ms1_hypothesis(mf, adduct: Adduct, config, store, score_cap: int):
     tol1 = float(config.ms1_tol)
     tol2 = float(config.ms2_tol)
 
-    orig_adduct = mf.adduct
-    mf.adduct = adduct
-    try:
-        mf.data_preprocess(
-            ppm, tol1, tol2,
-            config.isotope_bin_mztol, config.max_isotope_cnt,
-            config.rel_int_denoise_cutoff, config.top_n_per_50_da,
+    proc_ms1 = (
+        ProcessedMS1(
+            pmz, mf.ms1_raw, int(adduct.charge),
+            tol1, ppm, config.isotope_bin_mztol, config.max_isotope_cnt,
         )
-        proc_ms1 = mf.ms1_processed
-    finally:
-        mf.adduct = orig_adduct
+        if mf.ms1_raw else None
+    )
 
     has_loss = adduct.loss_formula is not None
     loss_arr = adduct.loss_formula.array.astype(np.int16) if has_loss else _EMPTY_LOSS
@@ -431,8 +428,8 @@ def annotate_batch_ms1_v2(batch_data: Sequence, config, gd: dict) -> None:
 
     hyp_specs: List[Tuple[int, Adduct]] = []
     for fi, mf in enumerate(batch_data):
-        if getattr(mf, 'adduct_auto', False) and abs(mf.adduct.charge) == 1:
-            adduct_strs = AUTO_ADDUCTS_POS if mf.adduct.charge > 0 else AUTO_ADDUCTS_NEG
+        if getattr(mf, 'adduct_auto', False):
+            adduct_strs = _auto_adducts_for_charge(mf.adduct.charge)
             adducts = [Adduct(a, a.endswith('+'), report_invalid=True) for a in adduct_strs]
         else:
             adducts = [mf.adduct]
@@ -493,6 +490,11 @@ def annotate_batch_ms1_v2(batch_data: Sequence, config, gd: dict) -> None:
         hyps = by_feature[fi]
         if not hyps:
             mf.candidate_formula_list = []
+            mf.data_preprocess(
+                config.ppm, config.ms1_tol, config.ms2_tol,
+                config.isotope_bin_mztol, config.max_isotope_cnt,
+                config.rel_int_denoise_cutoff, config.top_n_per_50_da,
+            )
             continue
         is_auto = getattr(mf, 'adduct_auto', False) and len(hyps) > 1
         flat = []
@@ -532,10 +534,10 @@ def annotate_batch_ms1_v2(batch_data: Sequence, config, gd: dict) -> None:
             cand_list.append(cf)
 
         mf.candidate_formula_list = cand_list
-        if is_auto and cand_list:
+        if getattr(mf, 'adduct_auto', False) and cand_list:
             mf.adduct = cand_list[0].adduct
-            mf.data_preprocess(
-                config.ppm, config.ms1_tol, config.ms2_tol,
-                config.isotope_bin_mztol, config.max_isotope_cnt,
-                config.rel_int_denoise_cutoff, config.top_n_per_50_da,
-            )
+        mf.data_preprocess(
+            config.ppm, config.ms1_tol, config.ms2_tol,
+            config.isotope_bin_mztol, config.max_isotope_cnt,
+            config.rel_int_denoise_cutoff, config.top_n_per_50_da,
+        )

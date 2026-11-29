@@ -83,8 +83,15 @@ class TestMsbuddyV2Components(unittest.TestCase):
             MetaFeature('neg_mz', -10.0, 1)
         with self.assertRaises(ValueError):
             MetaFeature('nan_mz', float('nan'), 1)
-        with self.assertRaises(ValueError):
-            MetaFeature('auto_double', 300.0, 2, adduct='auto')
+        mf_auto_z2_pos = MetaFeature('auto_double_pos', 300.0, 2, adduct='auto')
+        self.assertTrue(mf_auto_z2_pos.adduct_auto)
+        self.assertEqual(mf_auto_z2_pos.adduct.string, '[M+2H]2+')
+        self.assertEqual(mf_auto_z2_pos.adduct.charge, 2)
+
+        mf_auto_z2_neg = MetaFeature('auto_double_neg', 300.0, -2, adduct='auto')
+        self.assertTrue(mf_auto_z2_neg.adduct_auto)
+        self.assertEqual(mf_auto_z2_neg.adduct.string, '[M-2H]2-')
+        self.assertEqual(mf_auto_z2_neg.adduct.charge, -2)
 
         mf_pos = MetaFeature('auto_p', 300.1, 1, adduct='auto')
         self.assertTrue(mf_pos.adduct_auto)

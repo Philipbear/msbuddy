@@ -1,6 +1,49 @@
 msbuddy changelog
 =================
 
+2.1.0 (2026-11-29)
+- Release `msbuddy v2.1.0` with updated `v1.0` databases (`formula_db_v1.0.msbdb`,
+  22.97 MB; `common_db_v1.0.msbdb`, 0.12 MB) and public-only `format_version=6`
+  model bundle (`ml_v2.1.0.joblib`, 27.31 MB; **50.4 MB** total default
+  download, SHA-256 verified).
+- Purge 83,290 DBE- and SENIOR-invalid entries from `formula_db_v1.0.msbdb`,
+  align default element ceilings across API, CLI, and Nextflow to `C<=150`,
+  `H<=300`, `N<=30`, `O<=50` (and `F<=80`), and expand PFAS and glycan
+  formula coverage.
+- Rebuild `common_db_v1.0.msbdb` as polarity-independent empirical
+  `common_fragment` and `common_loss` tables with continuous log-frequency
+  weights and expanded polyfluorinated/PFAS and glycan coverage.
+- Enforce a strictly prior-free default annotation policy: no `prior_mode`
+  parameter, halogens (`F, Cl, Br, I`) enabled by default (`halogen=True`),
+  instrument-only tolerance presets (`orbitrap`, `fticr`, `tof` with
+  `qtof`/`timstof` aliases), and `[M+H]+` / `[M-H]-` default when adduct is
+  omitted, while upgrading explicit `adduct="auto"` with a Stage-0 adduct
+  recognition head and cross-adduct joint Stage-3 reranking.
+- Apply physicochemical and numerical precision upgrades: relax `O < 2*P` for
+  database-backed candidates, replace mass-only `mass_exists_fast` with exact
+  12-element `[lo, hi)` row matching, update `_subformula.py` to `float64` with
+  `dbe < -0.5` and Top-`m` (`m=3-5`) fast `float64` fragmentation DAG
+  disambiguation, and fix `% 1.0` radical DBE checks in `_fast_db.py` and
+  `query.py`.
+- Add ~1 Da precursor isolation-window-aware MS2 fragment isotope
+  log-likelihoods (`37Cl/81Br/34S/13C`) that avoid penalizing valid candidates
+  when fragment isotope peaks are absent, plus monomer-aware dimer
+  (`adduct.m >= 2`) Stage-2 scoring.
+- Upgrade Stage 0–4 models (public training data only): fix
+  `extract_adduct_meta5` (`qm[..., 0:15]` and zeroed `BUG_query_mdef`), add
+  signed + sub-mDa pairwise peak attention bias, pre-Top-64 isotope twins,
+  precursor-region `[prec-0.5, prec+4.5]` summary token, distilled Stage-0 and
+  Candidate×Peak / Top-8 diff Stage-3 ONNX CPU models with context-gated
+  `w_nn` fusion, and port the 9-dimensional context-conditional `[ABSENT]`
+  Stage-4 calibrator tuned for low-FDR / high-confidence Top-1 predictions.
+- Add native `|z| >= 2` MS/MS support, multi-spectrum feature-group pooling
+  (`MetaFeature(ms2=[spec1, spec2])` and same-identifier MGF scan grouping),
+  extended `mz < 5000` range for `v2` models, and adduct-aware `mz_error_ppm`
+  reporting in `export.py` (`formula_results.tsv`).
+- Retain `ml_compatibility_v2.0.1.joblib` (3.23 MB; 53.6 MB total when
+  prefetched) strictly for MS1-only, precursor-mass-only, and
+  `use_spectral=False` (`--no-spectral`) modes.
+
 2.0.1 (2026-11-26)
 - Rebuild the optional MS1-only, precursor mass-only, multiply-charged, and
   `use_spectral=False` (`--no-spectral`) compatibility bundle from public

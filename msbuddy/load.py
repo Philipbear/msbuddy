@@ -32,30 +32,30 @@ from msbuddy.utils import UnsupportedElementError
 
 logging.basicConfig(level=logging.INFO)
 
-current_db_version = 'v0.4.0'
-current_model_version = 'v2.0.0'
+current_db_version = 'v1.0'
+current_model_version = 'v2.1.0'
 
 DATA_FILES = {
     'common_db': {
-        'sha256': '961e092b20faae6bdc9ba16a8cdd8674755c911fed7f2c7bd7c37d85911d4bc9',
+        'sha256': '49e8738b9638af4a51ddc5a09bff40d955a1a57d5734d98656aff17d3b43946f',
         'filename': 'common_db_' + current_db_version + '.msbdb',
         'url': (
             'https://github.com/Philipbear/msbuddy/releases/download/'
-            'msbuddy_database_v0.4.0/common_db_v0.4.0.msbdb'),
+            'msbuddy_database_' + current_db_version + '/common_db_' + current_db_version + '.msbdb'),
     },
     'formula_db': {
-        'sha256': '26b9ed9b4d1aa0a0bd5b03ed75b1d97e7fd19fe2137c38784280526fd7e678b8',
+        'sha256': '6c4e1ad341716e024c989d3084144cbe6e6a76d98899412955c719b22cf2fa5e',
         'filename': 'formula_db_' + current_db_version + '.msbdb',
         'url': (
             'https://github.com/Philipbear/msbuddy/releases/download/'
-            'msbuddy_database_v0.4.0/formula_db_v0.4.0.msbdb'),
+            'msbuddy_database_' + current_db_version + '/formula_db_' + current_db_version + '.msbdb'),
     },
     'ml_model': {
-        'sha256': 'e18e848eb0d817ac0c6358497cc809f5a08bb250578d22a6ffb333207b03f874',
+        'sha256': '338e96459d460b397bc41ab8dbb83b8186e1cb692b76a52de03cf255f084792e',
         'filename': 'ml_' + current_model_version + '.joblib',
         'url': (
             'https://github.com/Philipbear/msbuddy/releases/download/'
-            'msbuddy_data_v2.0.0/ml_v2.0.0.joblib'),
+            'msbuddy_data_' + current_model_version + '/ml_' + current_model_version + '.joblib'),
     },
     'ml_compatibility': {
         'sha256': '8b8a811971dc4eca394558501cac7c9f792e739f4c7e4ca1fd44c6faba77e3e4',
@@ -261,6 +261,18 @@ def init_db(data_dir=None, data_files=None) -> dict:
             DATA_FILES['common_db']['url'], files['common_db'],
             download_missing='common_db' not in custom_files,
             expected_sha256=DATA_FILES['common_db'].get('sha256') if 'common_db' not in custom_files else None))
+    import zipfile
+    if files['common_db'].is_file() and zipfile.is_zipfile(files['common_db']):
+        from msbuddy._database import load_common_database
+        _, _, global_dict['common_loss_weights'], global_dict['common_frag_weights'] = load_common_database(
+            files['common_db'])
+    else:
+        cl_w = np.ones(len(global_dict['common_loss_db']), dtype=np.float32)
+        cf_w = np.ones(len(global_dict['common_frag_db']), dtype=np.float32)
+        cl_w.flags.writeable = False
+        cf_w.flags.writeable = False
+        global_dict['common_loss_weights'] = cl_w
+        global_dict['common_frag_weights'] = cf_w
 
     # formula_db
     basic_db, halogen_db = (
@@ -324,16 +336,18 @@ def init_ml_models(global_dict, data_dir=None, data_files=None) -> dict:
 
 
 def _load_versioned_models(bundle, dependencies):
-    if bundle.get('format_version') in (4, 5):
+    if bundle.get('format_version') in (4, 5, 6):
         from msbuddy._v2_engine import validate_v2_bundle
         validate_v2_bundle(bundle)
+        fv = int(bundle['format_version'])
+        default_ver = '2.1.0' if fv >= 6 else '2.0.0'
         dependencies.update(
             model_v2=bundle,
             model_v2_loaded=True,
             model_v2_cache={},
             model_core_loaded=True,
-            model_feature_version=int(bundle['format_version']),
-            model_bundle_version=bundle.get('version', '2.0.0'),
+            model_feature_version=fv,
+            model_bundle_version=bundle.get('version', default_ver),
         )
         return
     if bundle.get('format_version') == 3:
@@ -521,11 +535,21 @@ def load_mgf(file_path) -> List[MetaFeature]:
                 # if the same identifier exists, add to the existing MetaFeature
                 existing = features_by_identifier.get(identifier)
                 if existing is not None:
-                    if ms2_spec and existing.ms2_raw is None:
-                        existing.ms2_raw = Spectrum(mz_arr, int_arr) if mz_arr else None
-                        from msbuddy._acquisition import instrument_family, collision_energy
-                        existing.instrument = instrument_family(instrument) or existing.instrument
-                        existing.collision_energy, existing.collision_energy_unit = collision_energy(energy, energy_unit)
+                    if ms2_spec:
+                        if mz_arr:
+                            spec = Spectrum(mz_arr, int_arr)
+                            from msbuddy._acquisition import instrument_family, collision_energy
+                            ce_val, ce_unit = collision_energy(energy, energy_unit)
+                            existing.ms2_spectra.append(spec)
+                            existing.ms2_ce_list.append(ce_val)
+                            if existing.ms2_raw is None:
+                                existing.ms2_raw = spec
+                                existing.instrument = instrument_family(instrument) or existing.instrument
+                                existing.collision_energy, existing.collision_energy_unit = ce_val, ce_unit
+                            else:
+                                existing.instrument = existing.instrument or instrument_family(instrument)
+                                if (ce_val, ce_unit) != (existing.collision_energy, existing.collision_energy_unit):
+                                    existing.collision_energy, existing.collision_energy_unit = None, None
                     elif ms2_spec is False and existing.ms1_raw is None:
                         existing.ms1_raw = Spectrum(mz_arr, int_arr) if mz_arr else None
                     continue
@@ -559,21 +583,38 @@ def load_mgf(file_path) -> List[MetaFeature]:
                     # if key (into all upper case) is 'PEPMASS', it is precursor mz
                     if key.upper() in ['PEPMASS', 'PRECURSOR_MZ', 'PRECURSORMZ']:
                         # MGF PEPMASS may contain an optional precursor intensity.
-                        precursor_mz = float(value.split()[0])
+                        parts = value.split()
+                        if not parts:
+                            raise ValueError('Invalid PEPMASS in MGF entry.')
+                        precursor_mz = float(parts[0])
                     # identifier
                     elif key.upper() in ['TITLE', 'FEATURE_ID', 'SPECTRUMID', 'SPECTRUM_ID']:
                         identifier = value.strip()
                     # if key is 'CHARGE' and charge is not set, it is charge
                     elif key.upper() == 'CHARGE':
-                        if '-' in value:
-                            pos_mode = False
-                            value = value.replace('-', '')
-                            charge = -int(value)
-                        elif '+' in value:
+                        if not value:
+                            continue
+                        if value == '+':
                             pos_mode = True
-                            value = value.replace('+', '')
-                            charge = int(value)
+                            charge = 1
+                        elif value == '-':
+                            pos_mode = False
+                            charge = -1
+                        elif value.endswith('+') or value.startswith('+'):
+                            num_str = value[:-1] if value.endswith('+') else value[1:]
+                            if not (num_str.isascii() and num_str.isdigit()):
+                                raise ValueError(f'Invalid CHARGE in MGF entry: {value!r}')
+                            pos_mode = True
+                            charge = int(num_str)
+                        elif value.endswith('-') or value.startswith('-'):
+                            num_str = value[:-1] if value.endswith('-') else value[1:]
+                            if not (num_str.isascii() and num_str.isdigit()):
+                                raise ValueError(f'Invalid CHARGE in MGF entry: {value!r}')
+                            pos_mode = False
+                            charge = -int(num_str)
                         else:
+                            if not (value.isascii() and value.isdigit()):
+                                raise ValueError(f'Invalid CHARGE in MGF entry: {value!r}')
                             charge = int(value)
                     # if key is 'ION', it is adduct type
                     elif key.upper() in ['ION', 'IONTYPE', 'ION_TYPE', 'ADDUCT', 'ADDUCTTYPE', 'ADDUCT_TYPE', 'PRECURSOR_TYPE']:

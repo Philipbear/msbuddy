@@ -146,7 +146,7 @@ class CandidateSpace:
         :param ms2_iso_tol: MS2 tolerance for isotope peaks, in Da
         :return: CandidateFormula
         """
-        ms2_raw = meta_feature.ms2_raw
+        ms2_raw = getattr(meta_feature, '_ms2_pooled', None) or meta_feature.ms2_raw
         ms2_processed = meta_feature.ms2_processed
         # for each frag_exp, refine the explanation, select the most reasonable frag/nl
         for frag_exp in self.frag_exp_list:
@@ -199,8 +199,15 @@ def gen_candidate_formula(mf: MetaFeature, ppm: bool, ms1_tol: float, ms2_tol: f
                                                     **query_options)
 
     else:
+        # query precursor mass first, so DB-backed formulas are known for O/P handling and db_existed
+        ms1_query_options = {'trace': trace} if trace is not None else {}
+        ms1_cand_form_ls, ms1_cand_form_str_ls = _gen_candidate_formula_from_mz(mf, ppm, ms1_tol, ele_lower_limit,
+                                                                                ele_upper_limit, db_mode, gd,
+                                                                                **ms1_query_options)
+        db_formula_keys = {tuple(cf.formula.array) for cf in ms1_cand_form_ls}
+
         # if MS2 data available, generate candidate space with MS2 data
-        query_options = {}
+        query_options = {'db_formula_keys': db_formula_keys}
         if trace is not None:
             query_options['trace'] = trace
         if fragment_query is not None:
@@ -211,12 +218,6 @@ def gen_candidate_formula(mf: MetaFeature, ppm: bool, ms1_tol: float, ms2_tol: f
                                                                                  ele_lower_limit,
                                                                                  ele_upper_limit, db_mode, gd,
                                                                                  **query_options)
-
-        # query precursor mass, for fill in db_existed
-        query_options = {'trace': trace} if trace is not None else {}
-        ms1_cand_form_ls, ms1_cand_form_str_ls = _gen_candidate_formula_from_mz(mf, ppm, ms1_tol, ele_lower_limit,
-                                                                                ele_upper_limit, db_mode, gd,
-                                                                                **query_options)
 
         cf_list = _merge_cand_form_list(ms1_cand_form_ls, ms2_cand_form_ls,
                                         ms1_cand_form_str_ls, ms2_cand_form_str_ls)
@@ -478,7 +479,7 @@ def _gen_candidate_formula_from_mz(meta_feature: MetaFeature,
     # filter out formulas that exceed element limits
     neutral_forms, charged_forms = [], []
     for m, f in enumerate(neutral_formulas):
-        if _element_check(f.array, lower_limit, upper_limit) and _senior_rules(f.array) and _o_p_check(f.array) \
+        if _element_check(f.array, lower_limit, upper_limit) and _senior_rules(f.array) \
                 and _dbe_check(f.array) and _adduct_loss_check(f.array, meta_feature.adduct.loss_formula):
             neutral_forms.append(f)
             charged_forms.append(charged_formulas[m])
@@ -496,7 +497,8 @@ def _gen_candidate_formula_from_mz(meta_feature: MetaFeature,
 def _gen_candidate_formula_from_ms2(mf: MetaFeature, ppm: bool, ms1_tol: float, ms2_tol: float,
                                     lower_limit: np.array, upper_limit: np.array,
                                     db_mode: int, gd, *, trace=None,
-                                    fragment_query=None, propagate_loss_tolerance=False
+                                    fragment_query=None, propagate_loss_tolerance=False,
+                                    db_formula_keys=None
                                     ) -> Tuple[List[CandidateFormula], List[str]]:
     """
     Generate candidate formulas for a metabolic feature with MS2 data, then apply element limits
@@ -553,7 +555,7 @@ def _gen_candidate_formula_from_ms2(mf: MetaFeature, ppm: bool, ms1_tol: float, 
         for frag in frag_form_list:
             for nl in nl_form_list:
                 # DBE check, sum of DBE should be a non-integer
-                if (frag.dbe + nl.dbe) % 1 == 0 or (frag.dbe + nl.dbe) < 0 or frag.dbe < 0:
+                if (frag.dbe + nl.dbe) % 1 == 0 or (frag.dbe + nl.dbe) < 0 or frag.dbe < -0.5:
                     continue
                 # sum mass check
                 if abs(frag.mass + nl.mass - mf.mz) > ms1_abs_tol:
@@ -579,7 +581,9 @@ def _gen_candidate_formula_from_ms2(mf: MetaFeature, ppm: bool, ms1_tol: float, 
     # element limit check, SENIOR rules, O/P check, DBE check
     candidate_list = [cs for cs in candidate_space_list
                       if _element_check(cs.pre_neutral_array, lower_limit, upper_limit)
-                      and _senior_rules(cs.pre_neutral_array) and _o_p_check(cs.pre_neutral_array)
+                      and _senior_rules(cs.pre_neutral_array)
+                      and (_o_p_check(cs.pre_neutral_array)
+                           or (db_formula_keys is not None and tuple(cs.pre_neutral_array) in db_formula_keys))
                       and _dbe_check(cs.pre_neutral_array)
                       and _adduct_loss_check(cs.pre_neutral_array, mf.adduct.loss_formula)]
     if trace is not None:
@@ -797,14 +801,29 @@ def assign_subformula_cand_form(mf: MetaFeature, ppm: bool, ms2_tol: float) -> M
 
 
 def _assign_targeted_explanation(mf, cf, ppm, ms2_tol):
-    from msbuddy._subformula import closest_subformulas
+    from msbuddy._subformula import closest_subformulas_f64
 
     processed = mf.ms2_processed
     targets = processed.mz_array
     tolerances = np.asarray(targets, dtype=np.float64) * ms2_tol * 1e-6 if ppm else np.full(len(targets), ms2_tol)
     charge = 1 if mf.adduct.pos_mode else -1
-    raw_targets = mf.ms2_raw.mz_array[processed.idx_array]
-    found, formulas, masses = closest_subformulas(cf.charged_formula.array, targets, tolerances, raw_targets, charge)
+    ms2_raw = getattr(mf, '_ms2_pooled', None) or mf.ms2_raw
+    raw_targets = ms2_raw.mz_array[processed.idx_array]
+    allow_low_op = bool(
+        cf.db_existed
+        and (
+            (cf.formula.array[10] > 0 and cf.formula.array[9] < 2 * cf.formula.array[10])
+            or (
+                cf.charged_formula is not None
+                and cf.charged_formula.array[10] > 0
+                and cf.charged_formula.array[9] < 2 * cf.charged_formula.array[10]
+            )
+        )
+    )
+    found, formulas, masses = closest_subformulas_f64(
+        cf.charged_formula.array, targets, tolerances, raw_targets, charge,
+        -0.5, allow_low_op,
+    )
     if not np.any(found):
         return cf
     explanations = []
@@ -859,15 +878,18 @@ def _dbe_subform_filter(subform_arr: np.array, cutoff: float) -> np.array:
 
 
 @njit(cache=True)
-def _senior_subform_filter(subform_arr: np.array) -> np.array:
+def _senior_subform_filter(subform_arr: np.array, pos_mode: bool = False) -> np.array:
     """
     Filter subformulas by SENIOR rules.
     :param subform_arr: 2D array, each row is a subformula array
+    :param pos_mode: whether fragments are positive-mode cations (+1 valence bonus)
     :return: boolean array
     """
     senior_1_1_arr = 6 * subform_arr[:, 11] + 5 * subform_arr[:, 10] + 4 * subform_arr[:, 0] + \
                      3 * subform_arr[:, 7] + 2 * subform_arr[:, 9] + subform_arr[:, 1] + subform_arr[:, 4] + \
                      subform_arr[:, 3] + subform_arr[:, 2] + subform_arr[:, 5] + subform_arr[:, 8] + subform_arr[:, 6]
+    if pos_mode:
+        senior_1_1_arr = senior_1_1_arr + 1
     senior_2_arr = np.sum(subform_arr, axis=1)
     senior_bool_arr = (senior_1_1_arr >= 2 * (senior_2_arr - 1))
 
@@ -875,10 +897,13 @@ def _senior_subform_filter(subform_arr: np.array) -> np.array:
 
 
 @njit(cache=True)
-def _valid_subform_check(subform_arr: np.array, pre_charged_arr: np.array) -> np.array:
+def _valid_subform_check(subform_arr: np.array, pre_charged_arr: np.array,
+                         allow_low_op: bool = False) -> np.array:
     """
     Check whether a subformula (frag and loss) is valid. e.g., 'C2', 'N4', 'P2'; O >= 2*P
     :param subform_arr: 2D array, each row is a subformula array
+    :param pre_charged_arr: 1D precursor charged array
+    :param allow_low_op: whether to allow O < 2*P fragments/losses (e.g. DB-backed low-O/P precursors)
     :return: boolean array
     """
     # for frag or loss
@@ -889,11 +914,11 @@ def _valid_subform_check(subform_arr: np.array, pre_charged_arr: np.array) -> np
                        (frag_atom_sum == subform_arr[:, 10]) | (loss_atom_sum == loss_form_arr[:, 0]) | \
                        (loss_atom_sum == loss_form_arr[:, 7]) | (loss_atom_sum == loss_form_arr[:, 10])
 
-    # O >= 2*P if P > 0
-    invalid_o_p_frag_bool_arr = (subform_arr[:, 9] < 2 * subform_arr[:, 10]) & (subform_arr[:, 10] > 0)
-    invalid_o_p_loss_bool_arr = (loss_form_arr[:, 9] < 2 * loss_form_arr[:, 10]) & (loss_form_arr[:, 10] > 0)
-
-    invalid_bool_arr = invalid_bool_arr | invalid_o_p_frag_bool_arr | invalid_o_p_loss_bool_arr
+    if not allow_low_op:
+        # O >= 2*P if P > 0
+        invalid_o_p_frag_bool_arr = (subform_arr[:, 9] < 2 * subform_arr[:, 10]) & (subform_arr[:, 10] > 0)
+        invalid_o_p_loss_bool_arr = (loss_form_arr[:, 9] < 2 * loss_form_arr[:, 10]) & (loss_form_arr[:, 10] > 0)
+        invalid_bool_arr = invalid_bool_arr | invalid_o_p_frag_bool_arr | invalid_o_p_loss_bool_arr
 
     return ~invalid_bool_arr
 
@@ -914,6 +939,17 @@ def _assign_ms2_explanation(mf: MetaFeature, cf: CandidateFormula, pre_charged_a
     """
     candidate_space = None
     ion_mode_int = 1 if mf.adduct.pos_mode else -1
+    allow_low_op = bool(
+        cf.db_existed
+        and (
+            (cf.formula.array[10] > 0 and cf.formula.array[9] < 2 * cf.formula.array[10])
+            or (
+                cf.charged_formula is not None
+                and cf.charged_formula.array[10] > 0
+                and cf.charged_formula.array[9] < 2 * cf.charged_formula.array[10]
+            )
+        )
+    )
     for i in range(len(mf.ms2_processed.mz_array)):
         # retrieve all indices of mass within tolerance
         this_ms2_tol = ms2_tol if not ppm else ms2_tol * mf.ms2_processed.mz_array[i] * 1e-6
@@ -926,14 +962,14 @@ def _assign_ms2_explanation(mf: MetaFeature, cf: CandidateFormula, pre_charged_a
         this_subform_arr = subform_arr[idx_list, :]
         this_mass = mass_arr[idx_list]
 
-        # dbe filter (DBE >= 0)
-        bool_arr_1 = _dbe_subform_filter(this_subform_arr, 0)
+        # dbe filter (DBE >= -0.5)
+        bool_arr_1 = _dbe_subform_filter(this_subform_arr, -0.5)
 
         # SENIOR rules filter, a soft version
-        bool_arr_2 = _senior_subform_filter(this_subform_arr)
+        bool_arr_2 = _senior_subform_filter(this_subform_arr, mf.adduct.pos_mode)
 
         # valid subformula check
-        bool_arr_3 = _valid_subform_check(this_subform_arr, pre_charged_arr)
+        bool_arr_3 = _valid_subform_check(this_subform_arr, pre_charged_arr, allow_low_op)
 
         # combine filters
         bool_arr = bool_arr_1 & bool_arr_2 & bool_arr_3
@@ -977,9 +1013,51 @@ def _assign_ms2_explanation(mf: MetaFeature, cf: CandidateFormula, pre_charged_a
     return candidate_form
 
 
+_ASSIGN_SUBFORMULA_DB_CACHE = None
+
+
+def _is_db_backed_low_op(
+    form_arr: np.ndarray, pos_mode: bool, pre_charged_arr: Union[np.ndarray, None] = None
+) -> bool:
+    """Return True if a low-O/P precursor exists in the local default formula_db."""
+    global _ASSIGN_SUBFORMULA_DB_CACHE
+    neutral_low_op = bool(form_arr[10] > 0 and form_arr[9] < 2 * form_arr[10])
+    charged_low_op = bool(
+        pre_charged_arr is not None
+        and pre_charged_arr[10] > 0
+        and pre_charged_arr[9] < 2 * pre_charged_arr[10]
+    )
+    if not (neutral_low_op or charged_low_op):
+        return False
+    try:
+        if _ASSIGN_SUBFORMULA_DB_CACHE is None:
+            from msbuddy._database import load_database
+            from msbuddy.load import get_data_files
+            db_info = get_data_files().get('formula_db')
+            if not db_info or not db_info['exists']:
+                return False
+            basic_db, halogen_db = load_database(db_info['path'])
+            _ASSIGN_SUBFORMULA_DB_CACHE = {
+                'basic_db_mass': basic_db[0],
+                'basic_db_formula': basic_db[1],
+                'basic_db_idx': basic_db[2],
+                'halogen_db_mass': halogen_db[0],
+                'halogen_db_formula': halogen_db[1],
+                'halogen_db_idx': halogen_db[2],
+                'common_loss_db': np.empty((0, 12), dtype=np.int16),
+                'common_frag_db': np.empty((0, 12), dtype=np.int16),
+            }
+        from msbuddy.query import check_formula_existence
+        db_ok, _ = check_formula_existence(form_arr, pos_mode, False, _ASSIGN_SUBFORMULA_DB_CACHE)
+        return bool(db_ok)
+    except Exception:
+        return False
+
+
 def assign_subformula(ms2_mz: List, precursor_formula, adduct: str,
                       ms2_tol: float = 10, ppm: bool = True,
-                      dbe_cutoff: float = 0.0) -> List[SubformulaResult]:
+                      dbe_cutoff: float = 0.0,
+                      allow_low_op: Union[bool, None] = None) -> List[SubformulaResult]:
     """
     Assign subformulas to MS2 peaks as singly charged ions. Radical ions are considered.
     :param ms2_mz: MS2 m/z list
@@ -988,6 +1066,7 @@ def assign_subformula(ms2_mz: List, precursor_formula, adduct: str,
     :param ms2_tol: MS2 tolerance
     :param ppm: whether MS2 tolerance is in ppm
     :param dbe_cutoff: float, DBE cutoff
+    :param allow_low_op: whether to allow O < 2*P fragments/losses (None auto-enables for DB-backed low-O/P precursors)
     :return: a list of SubformulaResult objects
     """
     composition = read_formula(precursor_formula) if isinstance(precursor_formula, str) else precursor_formula
@@ -1006,6 +1085,11 @@ def assign_subformula(ms2_mz: List, precursor_formula, adduct: str,
         raise ValueError('The adduct produces invalid precursor element counts.')
     if len(ms2_mz) == 0:
         return []
+    allow_low_op_resolved = (
+        _is_db_backed_low_op(form_arr, pos_mode, pre_charged_arr)
+        if allow_low_op is None
+        else bool(allow_low_op)
+    )
     pre_charged_arr = pre_charged_arr.astype(np.int16)
     subform_arr = enumerate_subformula(pre_charged_arr)
 
@@ -1031,10 +1115,10 @@ def assign_subformula(ms2_mz: List, precursor_formula, adduct: str,
         bool_arr_1 = _dbe_subform_filter(this_subform_arr, dbe_cutoff)
 
         # SENIOR rules filter, a soft version
-        bool_arr_2 = _senior_subform_filter(this_subform_arr)
+        bool_arr_2 = _senior_subform_filter(this_subform_arr, pos_mode)
 
         # valid subformula check
-        bool_arr_3 = _valid_subform_check(this_subform_arr, pre_charged_arr)
+        bool_arr_3 = _valid_subform_check(this_subform_arr, pre_charged_arr, allow_low_op_resolved)
 
         # combine filters
         bool_arr = bool_arr_1 & bool_arr_2 & bool_arr_3

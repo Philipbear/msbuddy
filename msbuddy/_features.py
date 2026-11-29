@@ -23,10 +23,11 @@ def metadata_features(feature, candidates, ms1_tol, ms2_tol):
     charged = np.asarray([(c.charged_formula.array if c.charged_formula is not None
                            else c.formula.array.astype(np.int64) * ion.m + net)
                           for c in candidates], dtype=float).reshape(-1, 12)
+    ms2_raw = getattr(feature, '_ms2_pooled', None) or feature.ms2_raw
     return metadata_matrix(neutral, charged, np.asarray([c.formula.mass for c in candidates]),
                            feature.mz, ion, np.asarray([bool(c.db_existed) for c in candidates]),
                            np.asarray([c.exp_ms2_sum_int or 0. for c in candidates]) if has_ms2 else np.zeros(len(candidates)),
-                           len(feature.ms2_raw) if has_ms2 and feature.ms2_raw else 0,
+                           len(ms2_raw) if has_ms2 and ms2_raw else 0,
                            len(feature.ms2_processed) if has_ms2 else 0, ms1_tol, ms2_tol)
 
 

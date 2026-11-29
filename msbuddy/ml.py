@@ -215,13 +215,14 @@ def _gen_ms2_feature(meta_feature, cand_form, pre_dbe: float, pre_h2c: float,
 
     # valid MS2 explanation
     if meta_feature.ms2_processed and ms2_explanation:
+        ms2_raw = getattr(meta_feature, '_ms2_pooled', None) or meta_feature.ms2_raw
         # explained fragment ion
         exp_idx_arr = ms2_explanation.idx_array
-        exp_int_arr = meta_feature.ms2_raw.int_array[exp_idx_arr]
-        exp_mz_arr = meta_feature.ms2_raw.mz_array[exp_idx_arr]
+        exp_int_arr = ms2_raw.int_array[exp_idx_arr]
+        exp_mz_arr = ms2_raw.mz_array[exp_idx_arr]
         # valid fragment ion after MS2 processing
         valid_idx_arr = meta_feature.ms2_processed.idx_array
-        valid_int_arr = meta_feature.ms2_raw.int_array[valid_idx_arr]
+        valid_int_arr = ms2_raw.int_array[valid_idx_arr]
 
         # explained fragment ion count percentage
         exp_frag_cnt_pct = len(exp_idx_arr) / len(valid_idx_arr)

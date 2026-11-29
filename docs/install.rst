@@ -12,11 +12,7 @@ Option 1: Using pip (recommended)
 
    pip install msbuddy
 
-To perform formula annotation, you also have to install the `lightgbm <https://github.com/microsoft/LightGBM/tree/master/python-package>`_ package.
-
-.. code-block:: bash
-
-   pip install lightgbm
+All required runtime dependencies (including ``lightgbm>=4.0`` and ``onnxruntime`` for CPU-only inference; PyTorch and GPU/CUDA are not required) are installed automatically.
 
 
 Option 2: From source
@@ -26,6 +22,8 @@ You can also install **msbuddy** from source:
 .. code-block:: bash
 
    git clone https://github.com/Philipbear/msbuddy.git
+   cd msbuddy
+   pip install .
 
 Option 3: From PyPI release
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -33,7 +31,9 @@ Alternatively, you can download the latest release from `PyPI <https://pypi.org/
 
 .. code-block:: bash
 
-   tar -zxvf msbuddy-0.3.0.tar.gz
+   tar -zxvf msbuddy-2.1.0.tar.gz
+   cd msbuddy-2.1.0
+   pip install .
 
 
 Data files
@@ -56,14 +56,14 @@ Compatible files can also use different names. Relative names are resolved insid
    config = MsbuddyConfig(
        data_dir="~/msbuddy-data",
        data_files={
-           "formula_db": "formula-custom.joblib",
+           "formula_db": "formula-custom.msbdb",
            "ml_model": "/shared/msbuddy/model-custom.joblib",
        },
    )
 
 The supported keys are ``common_db``, ``formula_db``, ``ml_model`` and
 ``ml_compatibility``. A partial mapping is allowed; unspecified files keep
-their standard names. Existing custom legacy databases remain supported.
+their standard names. Existing custom legacy ``.joblib`` databases remain supported.
 
 A custom file that already exists is loaded as-is. A missing custom file raises a clear error instead of silently substituting another file. To place the standard release asset under a custom name, call ``download_data`` explicitly.
 
@@ -76,10 +76,16 @@ The file paths and standard download links can be inspected, or all files can be
    print(get_data_files(config.data_dir, config.data_files))
    download_data(config.data_dir, config.data_files)
 
-The standard MS/MS and joint paths use the small default model. Optional
-compatibility weights are downloaded only when a query requires an older
-evidence mode or unsupported spectral setting, including ``use_spectral=False``.
-To prepare those paths for offline use, download them explicitly:
+The default ``v1.0`` databases (``formula_db_v1.0.msbdb``, 22.97 MB;
+``common_db_v1.0.msbdb``, 0.12 MB) and public-only ``v2.1.0`` model bundle
+(``ml_v2.1.0.joblib``, 27.31 MB; **~50.4 MB** total) download automatically on
+first use and handle all MS/MS queries natively, including multiply-charged
+precursors (``|z| >= 2``), ppm or Da tolerances, and ``adduct="auto"``. The
+optional compatibility bundle (``ml_compatibility_v2.0.1.joblib``, 3.23 MB;
+**~53.6 MB** combined) is downloaded only on demand for MS1-only,
+precursor-mass-only, or ``use_spectral=False`` (``--no-spectral``) queries, or
+when loading custom non-v2 model bundles. To prepare all assets for offline use,
+download them explicitly:
 
 .. code-block:: python
 
@@ -94,7 +100,7 @@ Existing single-dash spellings such as ``-mgf`` remain available as aliases for 
    msbuddy --download-data --data-dir ~/msbuddy-data
    msbuddy --download-data --download-compatibility --data-dir ~/msbuddy-data
    msbuddy --mgf input.mgf --data-dir ~/msbuddy-data \
-       --formula-db formula-custom.joblib \
+       --formula-db formula-custom.msbdb \
        --ml-model /shared/msbuddy/model-custom.joblib
 
 Omitting all new options preserves the original location and automatic download behavior. Permission errors name the failed path and show the writable-directory alternatives.

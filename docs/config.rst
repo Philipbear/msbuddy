@@ -22,8 +22,10 @@ We would recommend considering parallel processing for large datasets (e.g. >100
         # parallel=True, # enable parallel processing, see note below
         # n_cpu=12, # number of CPUs to use
         timeout_secs=600, # timeout for each query in seconds
-        batch_size=1000, # number of queries to process in each batch, a larger batch size will use more memory but will be faster
-        element_ranges={'C': (0, 100), 'H': (0, 150)}, # inclusive atom-count limits
+        batch_size=1000, # number of queries to process in each batch; CLI/Nextflow default is 5000
+        element_ranges={'C': (0, 150), 'H': (0, 300)}, # inclusive atom-count limits (see defaults below)
+        max_candidates=None, # None uses the v2.1 default budget (80)
+        use_spectral=True, # True runs the v2.1 CPU spectral engine; False uses compatibility mode
         ... # other parameters
         )
 
@@ -49,10 +51,14 @@ If you do need to use a different mass tolerance, you can set the ``ppm``, ``ms1
    msb_config = MsbuddyConfig(ppm=True, ms1_tol=10, ms2_tol=10)
 
 
-The ``halogen`` parameter defaults to ``True``. Both halogen-free and
-halogen-containing formulas are considered, so prior knowledge of whether the
-unknown compounds contain F, Cl, Br or I is unnecessary. Only when prior
-knowledge rules out halogens should you set ``halogen=False``:
+The annotation policy is strictly prior-free: there is no ``prior_mode``
+parameter or biological/database prior intervention. Only mass tolerance
+parameters depend on the mass spectrometer (via ``ms_instr`` or explicit
+``ppm``, ``ms1_tol``, and ``ms2_tol``). The ``halogen`` parameter defaults to
+``True``. Both halogen-free and halogen-containing formulas are considered, so
+prior knowledge of whether the unknown compounds contain F, Cl, Br or I is
+unnecessary. Only when prior knowledge rules out halogens should you set
+``halogen=False``:
 
 .. code-block:: python
 
@@ -60,10 +66,13 @@ knowledge rules out halogens should you set ``halogen=False``:
 
 For the command-line interface, use ``--no-halogen`` under the same condition.
 
-The default fluorine range is ``(0, 80)``. This allows highly fluorinated
-formulas without requiring a PFAS label. To set a different explicit limit,
-use ``element_ranges={'F': (0, n)}`` or ``--f-max n``. Element-count likelihoods
-in the compact model are soft ranking evidence; they do not remove formulas
+Default element bounds are ``C: (0, 150)``, ``H: (0, 300)``, ``N: (0, 30)``,
+``O: (0, 50)``, ``F: (0, 80)``, ``Cl: (0, 15)``, ``Br: (0, 10)``, ``I: (0, 10)``,
+``P: (0, 10)``, ``S: (0, 15)``, ``K: (0, 0)``, and ``Na: (0, 0)``. The
+``(0, 80)`` fluorine range allows highly fluorinated formulas without requiring
+a PFAS label. To set a different explicit limit, use
+``element_ranges={'F': (0, n)}`` or ``--f-max n``. Element-count likelihoods
+in the ``v2.1`` engine are soft ranking evidence; they do not remove formulas
 through a binary halogen classifier. A formula outside a configured range
 cannot be recovered by a ranker.
 
@@ -76,7 +85,7 @@ The effective ``config.element_ranges`` mapping is read-only; construct a new
 configuration to change the limits.
 
 .. note::
-    To enable parallel processing, set ``parallel=True`` and specify the number of CPUs to use with ``n_cpu``. The code has to be run in ``if __name__ == '__main__':`` block.
+    To enable parallel processing, set ``parallel=True`` and specify ``n_cpu``. The ``v2.1`` MS/MS engine uses a shared-memory thread pool without duplicating database memory; guarding script entry points with ``if __name__ == '__main__':`` remains good practice when compatibility or ``use_spectral=False`` paths use ``multiprocessing.Pool``.
 
 
 For more information on the parameters, see :class:`msbuddy.MsbuddyConfig`.

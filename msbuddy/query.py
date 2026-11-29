@@ -19,7 +19,7 @@ from typing import List, Tuple, Union
 import numpy as np
 from numba import njit
 
-from msbuddy.base import Adduct, Formula, calc_formula_mass, calc_formula_dbe
+from msbuddy.base import Adduct, Formula, calc_formula_dbe
 
 # constants
 na_h_delta = 22.989769 - 1.007825
@@ -81,6 +81,7 @@ def query_neutral_mass(mass: float, mz_tol: float, ppm: bool, halogen: bool, gd)
     :param gd: global dependencies dictionary
     :return: list of Formula
     """
+    mass = float(mass)
     # calculate mass tolerance
     mass_tol = mass * mz_tol / 1e6 if ppm else mz_tol
     # search in database
@@ -114,6 +115,7 @@ def check_formula_existence(form_arr, pos_mode: bool, frag: bool, gd) -> Tuple[b
     :param gd: global dependencies dictionary
     :return: True if this formula exists in the database
     """
+    form_arr = np.array(form_arr, copy=True)
     halogen_bool = (form_arr[2] + form_arr[3] + form_arr[4] + form_arr[5]) > 0
 
     # Na, K => H
@@ -121,24 +123,50 @@ def check_formula_existence(form_arr, pos_mode: bool, frag: bool, gd) -> Tuple[b
 
     # if not a radical fragment, convert to neutral form
     if frag:
-        radical_bool = calc_formula_dbe(form_arr) % 2 == 0
+        radical_bool = (calc_formula_dbe(form_arr) % 1.0) == 0.0
         if not radical_bool:
             form_arr = convert_neutral(form_arr, pos_mode)
 
-    # recalculated target mass
-    target_mass = calc_formula_mass(form_arr, 0, 0)
+    from msbuddy._fast_db import (
+        ELEM_MASSES_F64,
+        _binsearch_window,
+        common_nl_lookup_fast,
+        formula_exists_exact,
+        get_common_loss_keys,
+    )
 
-    # query database, use a tiny mass tolerance (1e-4) via mass-only binary search
-    # (100% identical to decoding formula rows, with zero .msbdb block decompression).
+    # recalculated target mass
+    target_mass = float(np.dot(np.asarray(form_arr, dtype=np.float64), ELEM_MASSES_F64))
+
+    # query database, exact 12-element matching in [lo, hi) mass window
     mass_tol = 1e-4
     db_mode = 0 if not halogen_bool else 1
     prefix = 'basic' if db_mode == 0 else 'halogen'
-    from msbuddy._fast_db import common_nl_lookup_fast, get_common_loss_keys, mass_exists_fast
-    masses = gd[prefix + '_db_mass']
-    idx = gd[prefix + '_db_idx']
-    db_existed_bool = bool(mass_exists_fast(
-        np.asarray(masses, dtype=np.float64), np.asarray(idx, dtype=np.int64), float(target_mass), mass_tol
-    ))
+    store = gd.get('_fast_store')
+    if store is not None:
+        forms = store.basic_form if db_mode == 0 else store.halogen_form
+        masses = store.basic_mass if db_mode == 0 else store.halogen_mass
+        idx = store.basic_idx if db_mode == 0 else store.halogen_idx
+        db_existed_bool = bool(formula_exists_exact(
+            forms, masses, idx, np.asarray(form_arr, dtype=np.int64), float(target_mass), mass_tol
+        ))
+    else:
+        forms_obj = gd[prefix + '_db_formula']
+        masses = np.asarray(gd[prefix + '_db_mass'], dtype=np.float64)
+        idx = np.asarray(gd[prefix + '_db_idx'], dtype=np.int64)
+        if isinstance(forms_obj, np.ndarray):
+            db_existed_bool = bool(formula_exists_exact(
+                np.ascontiguousarray(forms_obj), masses, idx,
+                np.asarray(form_arr, dtype=np.int64), float(target_mass), mass_tol
+            ))
+        else:
+            lo, hi = _binsearch_window(masses, idx, float(target_mass), mass_tol)
+            if hi > lo:
+                target_row = np.asarray(form_arr, dtype=np.int64)
+                rows = np.asarray(forms_obj[lo:hi], dtype=np.int64)
+                db_existed_bool = bool(np.any(np.all(rows == target_row, axis=1)))
+            else:
+                db_existed_bool = False
 
     if frag and form_arr[0] == 0:
         common_bool = common_frag_from_array(form_arr, gd['common_frag_db'])
@@ -160,6 +188,7 @@ def query_precursor_mass(mass: float, adduct: Adduct, mz_tol: float,
     :param gd: global dependencies dictionary
     :return: list of Formula
     """
+    mass = float(mass)
     # calculate mass tolerance
     mz_tolerance = mass * mz_tol / 1e6 if ppm else mz_tol
     mass_tol = mz_tolerance * abs(adduct.charge) / adduct.m
@@ -254,15 +283,12 @@ def query_fragnl_mass(mass: float, fragment: bool, pos_mode: bool, na_contain: b
 
 def check_common_frag(formula: Formula, gd) -> bool:
     """
-    check whether this formula is a common fragment in Buddy.common_frag_db (C=0)
+    check whether this formula is a common fragment in Buddy.common_frag_db
     :param formula: formula to check
     :param gd: global dependencies dictionary
     :return: True if this formula is a common fragment
     """
-    form_arr = formula.array
-    # carbon = 0
-    if form_arr[0] != 0:
-        return False
+    form_arr = np.array(formula.array, copy=True)
 
     # Na, K => H
     form_arr = convert_na_k(form_arr)
@@ -514,7 +540,8 @@ def convert_neutral(form_arr: np.array, pos_mode: bool) -> np.array:
     """
     # convert charged formula into neutral formula
     if pos_mode:
-        form_arr[1] -= 1
+        if form_arr[1] > 0:
+            form_arr[1] -= 1
     else:
         form_arr[1] += 1
     return form_arr
@@ -524,13 +551,20 @@ def convert_neutral(form_arr: np.array, pos_mode: bool) -> np.array:
 def common_frag_from_array(form_arr: np.array, frag_db: np.array) -> bool:
     """
     a helper function for checking whether a formula is a common fragment, numba accelerated
-    :param form_arr: 15-dim array, Na K converted
+    :param form_arr: 12-dim array, Na K converted
     :param frag_db: common fragment database
     :return: True if it is a common fragment, False otherwise
     """
-    # check, H tolerance: +/- 1
+    # check, exact C count and H tolerance: +/- 1
+    target_c = form_arr[0]
+    target_h = form_arr[1]
     for frag in frag_db:
-        h_diff = frag[1] - form_arr[1]
+        c_val = frag[0]
+        if c_val < target_c:
+            continue
+        if c_val > target_c:
+            break
+        h_diff = frag[1] - target_h
         if abs(h_diff) <= 1:
             if (frag[2:] == form_arr[2:]).all():
                 return True

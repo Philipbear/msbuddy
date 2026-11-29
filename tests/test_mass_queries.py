@@ -122,6 +122,27 @@ class MassQueryTests(unittest.TestCase):
         self.assertEqual([match.formula for match in engine.mz_to_formula(mz)], ['C6H5Cl'])
         self.assertEqual(engine.mz_to_formula(mz, halogen=False), [])
 
+    def test_float32_scalar_input_promoted_in_neutral_and_precursor_queries(self):
+        peak32 = np.float32(593.52055)
+        tol_f32_trunc = float(peak32 * 5.0 / 1e6)
+        tol_f64 = float(peak32) * 5.0 / 1e6
+        self.assertGreater(tol_f64, tol_f32_trunc)
+        boundary_mass = float(peak32) + 0.5 * (tol_f32_trunc + tol_f64)
+        gd_neutral = database([boundary_mass])
+        neutral_matches = query_neutral_mass(peak32, 5.0, True, False, gd_neutral)
+        self.assertEqual(len(neutral_matches), 1)
+        self.assertAlmostEqual(neutral_matches[0].mass, boundary_mass, places=12)
+
+        pre32 = np.float32(1500.1234)
+        ion = Adduct('[M+H]+', True)
+        expected_neutral = (float(pre32) * abs(ion.charge) + ion.charge * 0.00054858 - ion.net_formula.mass) / ion.m
+        gd_pre = database([expected_neutral])
+        for mass in (pre32, float(pre32)):
+            with self.subTest(mass_type=type(mass).__name__):
+                found, _ = query_precursor_mass(mass, ion, 1e-7, False, 0, gd_pre)
+                self.assertEqual(len(found), 1)
+                self.assertAlmostEqual(found[0].mass, expected_neutral, places=12)
+
 
 if __name__ == '__main__':
     unittest.main()

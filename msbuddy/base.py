@@ -15,7 +15,7 @@ Description: base classes for msbuddy
 
 import logging
 import re
-from typing import Mapping, Union, Tuple, List
+from typing import Mapping, Union, Tuple, List, Sequence, Optional
 
 import numpy as np
 from chemparse import parse_formula
@@ -157,8 +157,9 @@ class Spectrum:
         :param int_array: np.array
         """
         # convert to np array
-        mz_array = np.array(mz_array, dtype=np.float32)
-        int_array = np.array(int_array, dtype=np.float32)
+        with np.errstate(over='ignore'):
+            mz_array = np.array(mz_array, dtype=np.float32)
+            int_array = np.array(int_array, dtype=np.float32)
 
         # mz_array and int_array must have the same length
         if len(mz_array) != len(int_array):
@@ -744,9 +745,14 @@ class CandidateFormula:
     def ms2_raw_explanation(self):
         if self._ms2_raw_explanation is None and self._ms2_raw_explanation_lazy is not None:
             idx_arr, frag_arrs, charge = self._ms2_raw_explanation_lazy
+            if isinstance(charge, (int, np.integer)):
+                q_val = int(charge)
+                explanation_list = [Formula._from_array(row.copy(), q_val) for row in frag_arrs]
+            else:
+                explanation_list = [Formula._from_array(row.copy(), int(q)) for row, q in zip(frag_arrs, charge)]
             self._ms2_raw_explanation = MS2Explanation(
                 idx_array=idx_arr,
-                explanation_list=[Formula._from_array(row.copy(), charge) for row in frag_arrs],
+                explanation_list=explanation_list,
             )
             self._ms2_raw_explanation_lazy = None
         return self._ms2_raw_explanation
@@ -774,6 +780,56 @@ class CandidateFormula:
         return cf_str
 
 
+def pool_ms2_spectra(
+    spectra: Sequence[Spectrum],
+    ppm: bool = True,
+    ms2_tol: float = 10.0,
+) -> Optional[Spectrum]:
+    """Pool multiple MS2 spectra by merging nearby peaks without per-scan normalization."""
+    non_empty = [s for s in spectra if s is not None and len(s) > 0]
+    if not non_empty:
+        return None
+    if len(non_empty) == 1:
+        return non_empty[0]
+
+    mzs = np.concatenate([np.asarray(s.mz_array, dtype=np.float64) for s in non_empty])
+    ints = np.concatenate([np.asarray(s.int_array, dtype=np.float64) for s in non_empty])
+    valid = np.isfinite(mzs) & np.isfinite(ints) & (mzs > 0.0) & (ints > 0.0)
+    mzs = mzs[valid]
+    ints = ints[valid]
+    if len(mzs) == 0:
+        return None
+
+    order = np.argsort(mzs, kind='stable')
+    mzs = mzs[order]
+    ints = ints[order]
+
+    merged_mzs: List[float] = []
+    merged_ints: List[float] = []
+    cur_sum_w_mz = float(mzs[0]) * float(ints[0])
+    cur_sum_int = float(ints[0])
+    cur_mz = float(mzs[0])
+
+    tol_val = max(float(ms2_tol), 0.0)
+    for idx in range(1, len(mzs)):
+        mz_i = float(mzs[idx])
+        int_i = float(ints[idx])
+        tol_da = min(0.02, cur_mz * tol_val * 1e-6 if ppm else tol_val)
+        if mz_i - cur_mz <= tol_da:
+            cur_sum_w_mz += mz_i * int_i
+            cur_sum_int += int_i
+            cur_mz = cur_sum_w_mz / cur_sum_int
+        else:
+            merged_mzs.append(cur_mz)
+            merged_ints.append(cur_sum_int)
+            cur_sum_w_mz = mz_i * int_i
+            cur_sum_int = int_i
+            cur_mz = mz_i
+    merged_mzs.append(cur_mz)
+    merged_ints.append(cur_sum_int)
+    return Spectrum(merged_mzs, merged_ints)
+
+
 class MetaFeature:
     """
     MetaFeature class, used for storing a metabolic feature.
@@ -786,7 +842,7 @@ class MetaFeature:
                  rt: Union[float, None] = None,  # retention time in seconds
                  adduct: Union[str, None] = None,
                  ms1: Union[Spectrum, None] = None,
-                 ms2: Union[Spectrum, None] = None,
+                 ms2: Union[Spectrum, Sequence[Spectrum], None] = None,
                  instrument: Union[str, None] = None,
                  collision_energy=None,
                  collision_energy_unit: Union[str, None] = None):
@@ -798,11 +854,13 @@ class MetaFeature:
         :param rt: retention time in seconds (float)
         :param adduct: adduct string, e.g., "[M+H]+" (str)
         :param ms1: MS1 spectrum (Spectrum class)
-        :param ms2: MS2 spectrum (Spectrum class)
+        :param ms2: MS2 spectrum (Spectrum class or sequence of Spectrum)
         :param instrument: optional orbitrap or tof acquisition family (qtof and timstof map to tof)
         :param collision_energy: optional energy with explicit units in its string or collision_energy_unit
         :param collision_energy_unit: ev or nce; unspecified numeric units are masked
         """
+        if isinstance(charge, (bool, np.bool_)):
+            raise ValueError("Charge must be a nonzero integer.")
         if charge == 0:
             raise ValueError("Charge cannot be 0.")
         try:
@@ -812,6 +870,8 @@ class MetaFeature:
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("Charge must be a nonzero integer.") from exc
         charge = integer_charge
+        if isinstance(mz, (bool, np.bool_, str)):
+            raise ValueError("Precursor m/z must be a positive finite number.")
         try:
             mz_float = float(mz)
         except (TypeError, ValueError) as exc:
@@ -819,7 +879,7 @@ class MetaFeature:
         if not np.isfinite(mz_float) or mz_float <= 0:
             raise ValueError("Precursor m/z must be a positive finite number.")
         self.identifier = identifier
-        self.mz = mz
+        self.mz = mz_float
         self.rt = rt
         from msbuddy._acquisition import instrument_family, collision_energy as normalize_energy
         self.instrument = instrument_family(instrument)
@@ -828,15 +888,28 @@ class MetaFeature:
         pos_mode = charge > 0
         self.adduct_auto = False
         if isinstance(adduct, str) and adduct.strip().lower() == 'auto':
-            if abs(charge) != 1:
-                raise ValueError("adduct='auto' currently supports singly charged ions (charge=1 or charge=-1).")
             self.adduct_auto = True
-            self.adduct = Adduct('[M+H]+' if pos_mode else '[M-H]-', pos_mode)
+            if abs(charge) == 1:
+                placeholder = '[M+H]+' if pos_mode else '[M-H]-'
+            else:
+                magnitude = abs(charge)
+                sign = '+' if pos_mode else '-'
+                placeholder = f'[M{sign}{magnitude}H]{magnitude}{sign}'
+            self.adduct = Adduct(placeholder, pos_mode)
         else:
             if adduct is None and abs(charge) > 1:
                 magnitude = abs(charge)
                 sign = '+' if pos_mode else '-'
                 adduct = f'[M{sign}{magnitude}H]{magnitude}{sign}'
+            if adduct is not None:
+                if not isinstance(adduct, str):
+                    raise TypeError('adduct must be a string or None.')
+                _validate_adduct_elements(adduct)
+                valid_adduct, adduct_pos_mode = check_adduct(adduct)
+                if valid_adduct and adduct_pos_mode != pos_mode:
+                    raise ValueError(
+                        f'Adduct {adduct!r} polarity disagrees with charge {charge}.'
+                    )
             self.adduct = Adduct(adduct, pos_mode)  # type: Adduct
             if self.adduct.charge != charge:
                 logging.warning('Reported charge %s differs from adduct %s (charge %s); using the adduct charge.',
@@ -844,9 +917,41 @@ class MetaFeature:
 
         self.ms1_raw = ms1
         self.ms1_processed = None  # type: ProcessedMS1 or None
-        self.ms2_raw = ms2
+        self.ms2_spectra: List[Spectrum] = []
+        self.ms2_ce_list: List[Optional[float]] = []
+        self._ms2_pooled: Optional[Spectrum] = None
+        if ms2 is None:
+            self.ms2_raw = None
+        elif isinstance(ms2, Spectrum):
+            if len(ms2) > 0:
+                self.ms2_spectra = [ms2]
+                self.ms2_ce_list = [self.collision_energy]
+            self.ms2_raw = ms2
+        elif isinstance(ms2, Sequence) and not isinstance(ms2, (str, bytes)):
+            items = [s for s in ms2 if s is not None]
+            if any(not isinstance(s, Spectrum) for s in items):
+                raise TypeError("ms2 sequence elements must be Spectrum instances.")
+            non_empty = [s for s in items if len(s) > 0]
+            self.ms2_spectra = non_empty
+            self.ms2_ce_list = [self.collision_energy] * len(non_empty)
+            if not non_empty:
+                self.ms2_raw = None
+            elif len(non_empty) == 1:
+                self.ms2_raw = non_empty[0]
+            else:
+                self.ms2_raw = pool_ms2_spectra(non_empty)
+        else:
+            raise TypeError("ms2 must be a Spectrum, a sequence of Spectrum objects, or None.")
         self.ms2_processed = None  # type: ProcessedMS2 or None
         self.candidate_formula_list = None  # Union[List[CandidateFormula], None]
+
+    def _effective_ms2_raw(self, ppm: bool = True, ms2_tol: float = 10.0) -> Optional[Spectrum]:
+        spectra = [s for s in getattr(self, 'ms2_spectra', ()) if s is not None and len(s) > 0]
+        if len(spectra) > 1:
+            return pool_ms2_spectra(spectra, ppm=ppm, ms2_tol=ms2_tol)
+        if len(spectra) == 1 and self.ms2_raw is None:
+            return spectra[0]
+        return self.ms2_raw
 
     def __str__(self):
         mf_str = "mz " + str(self.mz) + "  adduct " + self.adduct.string
@@ -877,8 +982,11 @@ class MetaFeature:
                                               ms1_tol, ppm, isotope_bin_mztol, max_isotope_cnt)
         else:
             self.ms1_processed = None
-        if self.ms2_raw:
-            self.ms2_processed = ProcessedMS2(self.mz, self.ms2_raw,
+        effective_ms2 = self._effective_ms2_raw(ppm, ms2_tol)
+        non_empty_cnt = len([s for s in getattr(self, 'ms2_spectra', ()) if s is not None and len(s) > 0])
+        self._ms2_pooled = effective_ms2 if non_empty_cnt > 1 else None
+        if effective_ms2:
+            self.ms2_processed = ProcessedMS2(self.mz, effective_ms2,
                                               ms2_tol, ppm, rel_int_denoise_cutoff, top_n_per_50_da,
                                               charge=self.adduct.charge)
         else:

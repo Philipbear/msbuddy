@@ -354,19 +354,43 @@ def convert_legacy(source, target, role, block_rows=DEFAULT_BLOCK_ROWS):
                           source_sha256=hashlib.sha256(Path(source).read_bytes()).hexdigest())
 
 
-def load_database(path):
+def load_database(path, include_weights=False):
     """Return the historical numerical groups, with lazy formula rows."""
     database = Database(path)
     try:
         role = database.manifest.get('role')
         if role == 'common':
-            expected = {'common_loss', 'common_fragment'}
-            if set(database.manifest['arrays']) != expected:
+            arrays = set(database.manifest['arrays'])
+            base = {'common_loss', 'common_fragment'}
+            weighted = {'common_loss', 'common_fragment', 'common_loss_weights', 'common_fragment_weights'}
+            if arrays not in (base, weighted):
                 raise ValueError('Invalid common database arrays.')
             values = [database.materialize(name, verify=True) for name in ('common_loss', 'common_fragment')]
-            if any(a.ndim != 2 or a.shape[1] != 12 or a.dtype.kind not in 'iu' for a in values):
+            if any(a.ndim != 2 or a.shape[1] != 12 or a.dtype.kind not in 'iu' or np.any(a < 0) for a in values):
                 raise ValueError('Invalid common formula arrays.')
+            for a in values:
+                a.flags.writeable = False
+            if arrays == weighted:
+                weights = [database.materialize(name, verify=True)
+                           for name in ('common_loss_weights', 'common_fragment_weights')]
+                validated_weights = []
+                for formula_arr, w in zip(values, weights):
+                    if w.ndim != 1 or w.dtype.kind != 'f' or len(w) != len(formula_arr):
+                        raise ValueError('Invalid common database weight arrays.')
+                    w_f32 = np.ascontiguousarray(w, dtype=np.float32)
+                    if not np.all(np.isfinite(w_f32)) or np.any(w_f32 < 0):
+                        raise ValueError('Invalid common database weight arrays.')
+                    w_f32.flags.writeable = False
+                    validated_weights.append(w_f32)
+            else:
+                validated_weights = []
+                for formula_arr in values:
+                    w_f32 = np.ones(len(formula_arr), dtype=np.float32)
+                    w_f32.flags.writeable = False
+                    validated_weights.append(w_f32)
             database.close()
+            if include_weights:
+                return (values[0], values[1], validated_weights[0], validated_weights[1])
             return values
         if role != 'formula':
             raise ValueError('Unsupported database role.')
@@ -392,6 +416,11 @@ def load_database(path):
     except Exception:
         database.close()
         raise
+
+
+def load_common_database(path):
+    """Return common_loss, common_fragment, and their float32 log-frequency weights."""
+    return load_database(path, include_weights=True)
 
 
 if __name__ == '__main__':

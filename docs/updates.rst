@@ -4,7 +4,60 @@ Version updates and validation
 The sections below keep detailed release comparisons and limitations together.
 For a short change list, see the `changelog
 <https://github.com/Philipbear/msbuddy/blob/main/changelog.md>`_.
-Jump to :ref:`update-2-0-1`, :ref:`update-2-0`, :ref:`update-1-4`, or :ref:`update-1-3`.
+Jump to :ref:`update-2-1`, :ref:`update-2-0-1`, :ref:`update-2-0`, :ref:`update-1-4`, or :ref:`update-1-3`.
+
+.. _update-2-1:
+
+Version 2.1.0 (29 November 2026)
+--------------------------------
+
+``msbuddy 2.1.0`` upgrades the formula and common fragment/loss databases to
+``v1.0`` (``formula_db_v1.0.msbdb``, **22.97 MB**, 4,192,225 clean rows;
+``common_db_v1.0.msbdb``, **0.12 MB**, 12,110 fragments and 16,522 losses) and
+releases the public-only ``format_version=6`` model bundle
+(``ml_v2.1.0.joblib``, **27.31 MB**; **~50.4 MB** total default download,
+SHA-256 verified; **~53.6 MB** combined with the optional 3.23 MB
+``ml_compatibility_v2.0.1.joblib`` bundle).
+
+Key updates in 2.1.0:
+
+- **Clean ``v1.0`` databases:** Purges 83,290 DBE- and SENIOR-invalid entries
+  from ``formula_db_v1.0.msbdb``, expands default element ceilings to
+  ``C<=150, H<=300, N<=30, O<=50, F<=80`` (with PFAS and glycan coverage), and
+  rebuilds ``common_db_v1.0.msbdb`` as polarity-independent empirical
+  ``common_fragment`` and ``common_loss`` tables with continuous ``float32``
+  log-frequency weights in 4,096-row Deflate (``ZIP_DEFLATED``) blocks.
+- **Strictly prior-free default policy:** Removes any ``prior_mode``
+  intervention, keeps halogens enabled for all queries by default
+  (``halogen=True``), applies instrument mass tolerances only (``orbitrap``,
+  ``fticr``, ``tof`` with ``qtof``/``timstof`` aliases), and defaults omitted
+  adducts to ``[M+H]+`` / ``[M-H]-`` (or ``[M±|z|H]|z|±`` for ``|z| >= 2``).
+- **Physicochemical & DAG upgrades:** Relaxes ``O < 2*P`` for database-backed
+  candidates, replaces mass-only ``mass_exists_fast`` with exact 12-element
+  ``[lo, hi)`` row matching, updates ``_subformula.py`` to ``float64`` with
+  ``dbe < -0.5`` and Top-``m`` (``m=3-5``) fast ``float64`` fragmentation DAG
+  disambiguation, fixes ``% 1.0`` radical DBE checks, adds monomer-aware dimer
+  (``adduct.m >= 2``) Stage-2 scoring, and adds ~1 Da isolation-window-aware
+  MS2 fragment isotope log-likelihoods (``37Cl/81Br/34S/13C``) that do not
+  penalize valid candidates when fragment isotope peaks are absent.
+- **Stage 0–4 upgrades & low-FDR calibration:** Fixes ``extract_adduct_meta5``
+  (``qm[..., 0:15]`` with zeroed ``mdef``), adds signed + sub-mDa pairwise peak
+  attention bias, pre-Top-64 full-spectrum isotope twin features,
+  precursor-region ``[prec-0.5, prec+4.5]`` summary token, distilled Stage-0
+  and Candidate×Peak / Top-8 diff Stage-3 ONNX CPU models with context-gated
+  ``w_nn`` fusion, and a 9-dimensional context-conditional ``[ABSENT]`` Stage-4
+  calibrator tuned for low-FDR / high-confidence Top-1 predictions.
+- **Native ``|z| >= 2``, multi-spectrum pooling & upgraded ``adduct="auto"``:**
+  Supports multiply-charged MS/MS (``|z| >= 2``) natively on ``ml_v2.1.0.joblib``
+  with ``1 < mz < 5000`` and ``DEFAULT_K_MAX = 80``, adds multi-spectrum
+  feature-group pooling (``MetaFeature(ms2=[spec1, spec2])`` and
+  same-identifier MGF scan grouping), upgrades ``adduct="auto"`` for ``|z|==1``
+  and ``|z|==2`` with a Stage-0 adduct head and cross-adduct Stage-3 joint
+  reranking, and adds adduct-aware ``mz_error_ppm`` export in
+  ``formula_results.tsv``.
+- **Compatibility scope:** ``ml_compatibility_v2.0.1.joblib`` (3.23 MB) is now
+  used strictly for MS1-only, precursor-mass-only, and ``use_spectral=False``
+  (``--no-spectral``) runs.
 
 .. _update-2-0-1:
 

@@ -183,3 +183,5 @@ figures/
 logo/
 *.joblib
 *.csv
+*.msbdb
+*.part

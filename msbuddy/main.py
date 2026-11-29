@@ -40,9 +40,9 @@ logging.basicConfig(level=logging.WARNING)
 shared_data_dict = None
 
 _DEFAULT_ELEMENT_RANGES = {
-    'C': (0, 80), 'H': (0, 150), 'Br': (0, 10), 'Cl': (0, 15),
-    'F': (0, 80), 'I': (0, 10), 'K': (0, 0), 'N': (0, 20),
-    'Na': (0, 0), 'O': (0, 30), 'P': (0, 10), 'S': (0, 15),
+    'C': (0, 150), 'H': (0, 300), 'Br': (0, 10), 'Cl': (0, 15),
+    'F': (0, 80), 'I': (0, 10), 'K': (0, 0), 'N': (0, 30),
+    'Na': (0, 0), 'O': (0, 50), 'P': (0, 10), 'S': (0, 15),
 }
 _HALOGENS = ('Br', 'Cl', 'F', 'I')
 
@@ -501,8 +501,13 @@ class Msbuddy:
         if self._dependencies.get('model_v2_loaded') and self.config.use_spectral:
             from msbuddy._v2_engine import annotate_batch_v2
             batch = self.data[start_idx:end_idx]
-            v2_items = [mf for mf in batch if abs(mf.adduct.charge) == 1 and bool(mf.ms2_raw)]
-            other_idx = [i for i, mf in enumerate(batch) if not (abs(mf.adduct.charge) == 1 and bool(mf.ms2_raw))]
+
+            def _has_ms2(mf):
+                eff = mf._effective_ms2_raw(self.config.ppm, self.config.ms2_tol) if hasattr(mf, '_effective_ms2_raw') else mf.ms2_raw
+                return bool(eff)
+
+            v2_items = [mf for mf in batch if _has_ms2(mf)]
+            other_idx = [i for i, mf in enumerate(batch) if not _has_ms2(mf)]
             if v2_items:
                 annotate_batch_v2(v2_items, self.config, self._dependencies)
             if other_idx:
@@ -511,7 +516,7 @@ class Msbuddy:
                         and 'model_compatibility_files' in self._dependencies):
                     from msbuddy.load import init_compatibility_models
                     init_compatibility_models(self._dependencies)
-                ms1_v2_idx = ([i for i in other_idx if not bool(batch[i].ms2_raw)]
+                ms1_v2_idx = ([i for i in other_idx if not _has_ms2(batch[i])]
                               if 'model_ms1_v2' in self._dependencies else [])
                 ms1_v2_set = set(ms1_v2_idx)
                 legacy_idx = [i for i in other_idx if i not in ms1_v2_set]
@@ -519,7 +524,7 @@ class Msbuddy:
                     from msbuddy._ms1_v2_engine import annotate_batch_ms1_v2
                     annotate_batch_ms1_v2([batch[i] for i in ms1_v2_idx], self.config, self._dependencies)
                 if legacy_idx:
-                    # Handle multiply-charged MS2 queries or legacy compatibility bundles
+                    # Handle legacy compatibility bundles
                     orig_data = self.data
                     try:
                         self.data = [batch[i] for i in legacy_idx]
@@ -529,7 +534,9 @@ class Msbuddy:
                             predict_formula_probability(self.data, 0, len(self.data), self.config, self._dependencies)
                             calc_fdr(self.data, 0, len(self.data))
                         for pos_i, orig_i in enumerate(legacy_idx):
-                            batch[orig_i] = self.data[pos_i]
+                            updated_mf = self.data[pos_i]
+                            orig_data[start_idx + orig_i] = updated_mf
+                            batch[orig_i] = updated_mf
                     finally:
                         self.data = orig_data
             return start_idx, end_idx

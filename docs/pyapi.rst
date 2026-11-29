@@ -47,7 +47,7 @@ O, P, and S. Counts must be nonnegative integers no greater than 32767.
 The helpers ``msbuddy.utils.read_formula_str`` and
 ``msbuddy.utils.add_formula_str`` also validate these symbols.
 
-.. function:: assign_subformula(ms2_mz, precursor_formula, adduct, ms2_tol=10, ppm=True, dbe_cutoff=0.0)
+.. function:: assign_subformula(ms2_mz, precursor_formula, adduct, ms2_tol=10, ppm=True, dbe_cutoff=0.0, allow_low_op=None)
 
    Assign singly charged fragment formulas to an MS/MS spectrum. The precursor
    may be a formula string or an element-count dictionary. Radical fragments
@@ -61,6 +61,9 @@ The helpers ``msbuddy.utils.read_formula_str`` and
    :param ms2_tol: Fragment m/z tolerance, by default 10 ppm.
    :param ppm: If false, use Da for the tolerance.
    :param dbe_cutoff: Minimum double bond equivalent.
+   :param allow_low_op: Optional boolean controlling ``O < 2 * P`` relaxation.
+      Default ``None`` automatically relaxes the rule for database-backed
+      precursors.
    :returns: A list of :class:`msbuddy.utils.SubformulaResult` objects. Use
       each result's ``peak_index`` and ``formulas`` to inspect matches.
 
@@ -85,7 +88,7 @@ setting independently of the engine's annotation configuration.
 
    Convert a monoisotopic mass (neutral) to formula, return list of :class:`msbuddy.utils.FormulaResult`. This function relies on the global dependencies within the :class:`msbuddy.Msbuddy`. It works by database searching. Formula results are sorted by the absolute mass error.
 
-   :param mass: float. Target mass, should be <1500 Da.
+   :param mass: float. Target neutral mass (indexed bins cover 0–1499.9 Da; queries above 1500 Da scan the database tail up to ~2164 Da).
    :param mass_tol: float. The mass tolerance for searching. Default is 10 ppm.
    :param ppm: bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da. Default is True.
    :param halogen: bool. Include F, Cl, Br and I by default (True). Set False only when prior knowledge rules out halogens.
@@ -114,7 +117,7 @@ Example Usage:
 
    Convert a m/z value to formula, return list of :class:`msbuddy.utils.FormulaResult`. This function relies on the global dependencies within the :class:`msbuddy.Msbuddy`. It works by database searching. Formula results are sorted by the absolute mass error.
 
-   :param mz: float. Target m/z value, should be <1500.
+   :param mz: float. Target m/z value (database lookup covers up to ~2164 Da neutral mass; ``Msbuddy.annotate_formula()`` supports ``1 < mz < 5000``).
    :param adduct: str. Precursor type string, e.g. "[M+H]+", "[M-H]-".
    :param mz_tol: float. The m/z tolerance for searching. Default is 10 ppm.
    :param ppm: bool. If True, the m/z tolerance is in ppm. If False, the m/z tolerance is in Da. Default is True.
@@ -157,12 +160,13 @@ Classes
 
       A list of :class:`msbuddy.base.MetaFeature` objects. Data loaded into the :class:`msbuddy.Msbuddy` object.
 
-   .. method:: update_config (config: **kwargs)
+   .. method:: update_config (**kwargs)
 
-      Replace the configuration with a new one. Unspecified options return to
-      their defaults, and the database dependencies are reloaded.
+      Update selected settings while preserving the remaining configuration.
+      Database and model dependencies are reloaded only when ``data_dir`` or
+      ``data_files`` changes.
 
-      :param config: ``**kwargs``, attributes in :class:`msbuddy.MsbuddyConfig` class.
+      :param kwargs: Attributes in :class:`msbuddy.MsbuddyConfig`.
       :returns: None. The ``config`` attribute of the :class:`msbuddy.Msbuddy` object will be updated.
 
    .. method:: load_usi (usi_list: Union[str, List[str]], adduct_list: Union[None, str, List[str]] = None)
@@ -245,25 +249,31 @@ Example Usage:
 
 .. class:: msbuddy.MsbuddyConfig (ms_instr=None, ppm=True, ms1_tol=5, ms2_tol=10, halogen=True, parallel=False, n_cpu=-1, timeout_secs=300, batch_size=1000, element_ranges=None, isotope_bin_mztol=0.02, max_isotope_cnt=4, rel_int_denoise_cutoff=0.01, top_n_per_50_da=6, data_dir=None, data_files=None, max_candidates=None, use_spectral=True)
 
-   It is a class to store all the configurations for **msbuddy**.
+   It is a class to store all the configurations for **msbuddy**. Annotation is
+   strictly prior-free (no ``prior_mode`` parameter).
 
    :param ms_instr: str. Instrument family for mass tolerances and optional spectral metadata: "orbitrap", "fticr" or "tof" ("qtof" and "timstof" are aliases). Default None uses ``ppm``, ``ms1_tol`` and ``ms2_tol``.
-   :param use_spectral: bool. Use the compact CPU spectral ranker for supported settings (default True). False uses the established numerical rankers.
+   :param use_spectral: bool. Use the ``v2.1`` CPU spectral engine for MS/MS queries (default True). False uses the compatibility fallback rankers.
    :param ppm: bool. If True, the mass tolerance is in ppm. If False, the mass tolerance is in Da. Default is True.
    :param ms1_tol: float. The mass tolerance for MS1 spectra. Default is 5 ppm.
    :param ms2_tol: float. The mass tolerance for MS/MS spectra. Default is 10 ppm.
    :param halogen: bool. Include F, Cl, Br and I by default (True). Set False only when prior knowledge rules out halogens.
-   :param parallel: bool. If True, the annotation is performed in parallel. Default is False.
+   :param parallel: bool. If True, the annotation is performed in parallel (shared-memory thread pool for ``v2.1`` MS/MS; process pool for compatibility fallback). Default is False.
    :param n_cpu: int. The number of CPUs to use. Default is -1, which means all available CPUs.
    :param timeout_secs: float. The timeout in seconds for each query. Default is 300 seconds.
    :param batch_size: int. The batch size for formula annotation; a larger batch size takes more memory. Default is 1000.
    :param element_ranges: Mapping of supported element symbols to inclusive
-      ``(minimum, maximum)`` pairs. Unspecified elements retain their defaults.
+      ``(minimum, maximum)`` pairs. Defaults to ``C:(0,150), H:(0,300),
+      N:(0,30), O:(0,50), F:(0,80), Cl:(0,15), Br:(0,10), I:(0,10), P:(0,10),
+      S:(0,15), K:(0,0), Na:(0,0)``. Unspecified elements retain their defaults.
       Nonzero halogen ranges require ``halogen=True``.
    :param isotope_bin_mztol: float. The mass tolerance for MS1 isotope binning, in Da. Default is 0.02 Da.
    :param max_isotope_cnt: int. The maximum number of isotopes to consider. Default is 4.
    :param rel_int_denoise_cutoff: float. The cutoff for relative intensity denoising. Default is 0.01 (1%).
    :param top_n_per_50_da: int. The maximum number of fragments to reserve in every 50 Da. Default is 6.
+   :param data_dir: str or Path, optional. Directory containing database and model assets.
+   :param data_files: Mapping, optional. Custom filenames or paths for ``common_db``, ``formula_db``, ``ml_model``, and ``ml_compatibility``.
+   :param max_candidates: int, optional. Maximum candidates kept per query. Default ``None`` uses ``80`` in ``v2.1`` (``50/50/25/75`` in ``use_spectral=False`` compatibility mode, or ``350`` for legacy bundles).
 
 Example Usage:
 
@@ -432,7 +442,7 @@ Example usage:
 
    .. attribute:: mz_tol
 
-      float. The mass tolerance for MS1 spectra.
+      float. The mass tolerance for MS/MS spectra.
 
    .. attribute:: ppm
 
@@ -459,7 +469,7 @@ Example usage:
 
 
 
-.. class:: msbuddy.base.MS2Explanation (idx_array, explanation_array: List[Union[Formula, None]])
+.. class:: msbuddy.base.MS2Explanation (idx_array, explanation_list: List[Union[Formula, None]])
 
     A class to represent MS/MS explanation.
 
@@ -476,14 +486,18 @@ Example usage:
 
 
 
-.. class:: msbuddy.base.CandidateFormula (formula: Formula, ms1_isotope_similarity: Union[float, None] = None, ms2_raw_explanation: Union[MS2Explanation, None] = None)
+.. class:: msbuddy.base.CandidateFormula (formula: Formula, charged_formula: Union[Formula, None] = None, mz_error: Union[float, None] = None, exp_ms2_sum_int: Union[float, None] = None, ms2_raw_explanation: Union[MS2Explanation, None] = None, db_existed: bool = False, optimal_formula: bool = False, ms2_refined_explanation: Union[MS2Explanation, None] = None)
 
     A class to represent a candidate formula.
 
    :param formula: :class:`msbuddy.base.Formula` object. The candidate formula (in neutral form).
    :param charged_formula: :class:`msbuddy.base.Formula` object. The candidate formula (in charged form).
-   :param ms1_isotope_similarity: float. The isotope similarity between the candidate formula and the MS1 isotopic pattern.
+   :param mz_error: float. Precursor m/z error in ppm or Da, depending on configuration.
+   :param exp_ms2_sum_int: float. Summed intensity of explained MS/MS peaks.
    :param ms2_raw_explanation: :class:`msbuddy.base.MS2Explanation` object. The MS/MS explanation for the candidate formula.
+   :param db_existed: bool. Whether the neutral formula exists in the formula database.
+   :param optimal_formula: bool. Reserved flag for refined subformula assignment.
+   :param ms2_refined_explanation: :class:`msbuddy.base.MS2Explanation` object, optional.
 
    .. attribute:: formula
 
@@ -492,6 +506,22 @@ Example usage:
    .. attribute:: charged_formula
 
       :class:`msbuddy.base.Formula` object. The candidate formula (in charged form).
+
+   .. attribute:: mz_error
+
+      float or None. Precursor m/z error in ppm or Da, depending on configuration.
+
+   .. attribute:: exp_ms2_sum_int
+
+      float or None. Summed intensity of explained MS/MS peaks.
+
+   .. attribute:: db_existed
+
+      bool. Whether the neutral formula exists in the formula database.
+
+   .. attribute:: adduct
+
+      :class:`msbuddy.base.Adduct` or None. Adduct associated with this candidate (populated in ``adduct="auto"`` or ``v2`` runs).
 
    .. attribute:: ms1_isotope_similarity
 
@@ -503,7 +533,7 @@ Example usage:
 
    .. attribute:: estimated_prob
 
-      float. The estimated formula probability predicted by the ML-b model.
+      float. The estimated formula probability predicted by the annotation model.
 
    .. attribute:: normed_estimated_prob
 
@@ -520,22 +550,35 @@ Example usage:
       float. Model-based expected false fraction among this spectrum's candidate
       prefix through this rank. At rank one, equal to ``posterior_error_probability``.
       This legacy field does not pool annotations across spectra; use
-      ``Msbuddy.estimate_batch_fdr`` for that purpose. See :ref:`update-2-0` and
+      ``Msbuddy.estimate_batch_fdr`` for that purpose. See :ref:`update-2-1` and
       :doc:`models` for confidence details and validation limits.
 
 
 
-.. class:: msbuddy.base.MetaFeature (identifier: Union[str, int], mz: float, charge: int, rt: Union[float, None] = None, adduct: Union[str, None] = None, ms1: Union[Spectrum, None] = None, ms2: Union[Spectrum, None] = None, instrument=None, collision_energy=None, collision_energy_unit=None)
+.. function:: msbuddy.base.pool_ms2_spectra (spectra: Sequence[Spectrum], ppm: bool = True, ms2_tol: float = 10.0)
+
+   Pool multiple MS/MS :class:`msbuddy.base.Spectrum` objects into a single
+   centroided spectrum by intensity-weighted m/z averaging and summed peak
+   intensities within ``ms2_tol``.
+
+   :param spectra: Sequence of :class:`msbuddy.base.Spectrum` objects.
+   :param ppm: bool. If True, ``ms2_tol`` is in ppm; otherwise Da. Default True.
+   :param ms2_tol: float. Peak-merging tolerance. Default 10.0.
+   :returns: :class:`msbuddy.base.Spectrum` or None.
+
+
+
+.. class:: msbuddy.base.MetaFeature (identifier: Union[str, int], mz: float, charge: int, rt: Union[float, None] = None, adduct: Union[str, None] = None, ms1: Union[Spectrum, None] = None, ms2: Union[Spectrum, Sequence[Spectrum], None] = None, instrument=None, collision_energy=None, collision_energy_unit=None)
 
     A class to represent a metabolic feature.
 
    :param identifier: str or int. A unique identifier for the metabolic feature.
-   :param mz: float. Precursor ion m/z.
-   :param charge: int. Precursor ion charge.
+   :param mz: float. Precursor ion m/z (``1 < mz < 5000`` for ``v2`` annotation).
+   :param charge: int. Precursor ion charge (``|z| >= 1``; ``|z| >= 2`` runs natively in ``v2.1`` MS/MS).
    :param rt: float. Retention time in seconds. Default is None.
-   :param adduct: str. Adduct type. If omitted, the default adds or removes one proton per charge, such as [M+H]+ or [M+2H]2+.
+   :param adduct: str. Adduct type. If omitted, defaults to ``[M+H]+`` / ``[M-H]-`` for ``|z| == 1`` or ``[M±|z|H]|z|±`` for ``|z| >= 2``. Pass ``"auto"`` for multi-adduct disambiguation (``|z| == 1`` and ``|z| == 2``).
    :param ms1: :class:`msbuddy.base.Spectrum` object. MS1 spectrum containing the isotopic pattern information. Default is None.
-   :param ms2: :class:`msbuddy.base.Spectrum` object. MS/MS spectrum. Default is None.
+   :param ms2: :class:`msbuddy.base.Spectrum` or sequence of :class:`msbuddy.base.Spectrum` objects for multi-spectrum pooling. Default is None.
    :param instrument: Acquisition family ("orbitrap" or "tof"; "qtof" and "timstof" map to "tof"). Supplies model metadata without changing configured mass tolerances.
    :param collision_energy: Energy string with units, or a numeric value with ``collision_energy_unit``. Unknown and stepped energies are masked.
    :param collision_energy_unit: "ev" or "nce" for numeric energy values. Default is None.
@@ -566,7 +609,11 @@ Example usage:
 
    .. attribute:: ms2_raw
 
-      :class:`msbuddy.base.Spectrum` object. Raw MS/MS spectrum.
+      :class:`msbuddy.base.Spectrum` object. Raw (or pooled) MS/MS spectrum.
+
+   .. attribute:: ms2_spectra
+
+      List of :class:`msbuddy.base.Spectrum` objects stored for multi-spectrum MS/MS pooling.
 
    .. attribute:: ms1_processed
 

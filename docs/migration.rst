@@ -1,6 +1,48 @@
 Migration guide
 ===============
 
+Upgrading from 2.0 to 2.1
+-------------------------
+
+``msbuddy 2.1.0`` upgrades the formula and common fragment/loss databases to
+``v1.0`` (``formula_db_v1.0.msbdb``, **22.97 MB**, 4,192,225 clean rows after
+purging 83,290 DBE- and SENIOR-invalid entries; ``common_db_v1.0.msbdb``,
+**0.12 MB**, polarity-independent ``common_fragment`` and ``common_loss``
+tables with continuous ``float32`` log-frequency weights) and downloads the
+public-only ``format_version=6`` model bundle (``ml_v2.1.0.joblib``,
+**27.31 MB**; **~50.4 MB** total default download, or **~53.6 MB** combined
+with the optional 3.23 MB ``ml_compatibility_v2.0.1.joblib`` bundle).
+
+- **Strictly prior-free default policy & aligned element ceilings:** There is no
+  ``prior_mode`` parameter. Halogens (``F, Cl, Br, I``) remain enabled by
+  default (``halogen=True``), only instrument mass tolerances are configured
+  (``orbitrap``, ``fticr``, ``tof`` with ``qtof``/``timstof`` aliases),
+  omitted adducts default to ``[M+H]+`` / ``[M-H]-`` (or ``[M±|z|H]|z|±`` for
+  ``|z| >= 2``), and default element bounds are aligned across the Python API,
+  CLI, and Nextflow to ``C<=150``, ``H<=300``, ``N<=30``, ``O<=50``,
+  ``F<=80``, ``Cl<=15``, ``Br<=10``, ``I<=10``, ``P<=10``, ``S<=15``
+  (``K=0, Na=0``).
+- **Native ``|z| >= 2`` MS/MS & extended ``m/z`` range:** Multiply-charged
+  MS/MS queries (``|z| >= 2``), Da tolerances, and precursors up to
+  ``1 < mz < 5000`` now run natively on ``ml_v2.1.0.joblib`` (searching both
+  singly and multiply charged fragments ``1 <= |q_f| <= |z|``) rather than
+  falling back to ``ml_compatibility_v2.0.1.joblib``. The optional
+  compatibility bundle is now fetched only for MS1-only, precursor-mass-only,
+  and ``use_spectral=False`` (``--no-spectral``) queries.
+- **Multi-spectrum pooling & upgraded ``adduct="auto"``:** Pass a sequence of
+  spectra via ``MetaFeature(..., ms2=[spec1, spec2])`` (or load MGF files with
+  repeated scans sharing the same identifier) to pool MS/MS spectra across
+  scans/collision energies. Passing ``adduct="auto"`` now supports both
+  ``|z| == 1`` and ``|z| == 2`` precursors with a Stage-0 adduct recognition
+  head and cross-adduct Stage-3 joint reranking.
+- **Stage 0–4 accuracy, calibration & candidate budget:** The default
+  ``max_candidates`` budget is ``80`` (protecting top physicochemical
+  candidates), Stage-2 adds ``float64`` subformula DAG disambiguation
+  (``dbe < -0.5``), ~1 Da isolation-aware MS2 fragment isotope scoring,
+  monomer-aware dimer scoring, and DB-backed ``O < 2*P`` relaxation, and
+  Stage-4 uses a 9-dimensional context-conditional ``[ABSENT]`` calibrator
+  tuned for low-FDR / high-confidence Top-1 predictions.
+
 Upgrading from 1.4 to 2.0
 -------------------------
 

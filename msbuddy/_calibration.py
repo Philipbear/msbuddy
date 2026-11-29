@@ -31,11 +31,12 @@ def feature_context(feature, scores, ms1_tol=None, context_names=CONTEXT_NAMES):
     isotope = [float(np.float32(c.ms1_isotope_similarity or 0.)) if has_iso else 0. for c in candidates]
     explained = np.zeros(len(candidates))
     if has_ms2:
-        denominator = np.sum(feature.ms2_raw.int_array[feature.ms2_processed.idx_array])
+        ms2_raw = getattr(feature, '_ms2_pooled', None) or feature.ms2_raw
+        denominator = np.sum(ms2_raw.int_array[feature.ms2_processed.idx_array])
         if denominator > 0:
             for i, candidate in enumerate(candidates):
                 if candidate.ms2_raw_explanation:
-                    explained[i] = np.sum(feature.ms2_raw.int_array[candidate.ms2_raw_explanation.idx_array]) / denominator
+                    explained[i] = np.sum(ms2_raw.int_array[candidate.ms2_raw_explanation.idx_array]) / denominator
     halogens = [np.sum(c.formula.array[2:6]) for c in candidates]
     context = score_context(scores, isotope, explained, halogens,
                             len(feature.ms2_processed) if has_ms2 else 0, feature.adduct.m, feature.mz)

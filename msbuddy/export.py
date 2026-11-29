@@ -96,8 +96,9 @@ def write_batch_results_cmd(buddy_data, output_path: pathlib.Path, write_details
                     ms2_explan_idx = 'NA'
                     ms2_explan_str = 'NA'
                 # theoretical mass
-                theo_mass = (cf.formula.mass * mf.adduct.m + mf.adduct.net_formula.mass -
-                             mf.adduct.charge * 0.0005486) / abs(mf.adduct.charge)
+                cand_adduct = getattr(cf, 'adduct', None) or mf.adduct
+                theo_mass = (cf.formula.mass * cand_adduct.m + cand_adduct.net_formula.mass -
+                             cand_adduct.charge * 0.0005486) / abs(cand_adduct.charge)
                 mz_error_ppm = (mf.mz - theo_mass) / theo_mass * 1e6
                 all_candidates_df_rows.append({
                     'rank': str(m + 1),

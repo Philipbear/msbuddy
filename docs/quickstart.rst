@@ -48,7 +48,7 @@ Within the result summary, ``results`` is a list of Python dictionaries. ``indiv
 - ``rt``: Retention time in seconds
 - ``adduct``: Adduct type
 - ``formula_rank_1``: Molecular formula annotation ranked in the first place
-- ``estimated_fdr``: Expected false fraction of the candidate prefix within one spectrum; at rank one, its posterior error probability. See :doc:`models` and :ref:`update-2-0` for confidence details and limitations.
+- ``estimated_fdr``: Expected false fraction of the candidate prefix within one spectrum; at rank one, its posterior error probability. See :doc:`models` and :ref:`update-2-1` for confidence details and limitations.
 - ``posterior_error_probability``: Probability that the top formula is wrong, including an absent answer
 - ``batch_q_value``: Mean posterior error across top annotations at least as confident as this one, pooled over the full loaded collection
 - ``formula_rank_2``: Molecular formula annotation ranked in the second place
@@ -71,10 +71,10 @@ MS/MS spectra can also be loaded via their USIs:
                        adduct_list=['[M+H]+', '[M-H2O+H]+'])
 
 .. note::
-    By default, **msbuddy** assumes the supplied adduct (or ``[M+H]+`` / ``[M-H]-`` when omitted). When the polarity is known but the adduct form is uncertain for a singly charged precursor, ``msbuddy 2.0`` also supports opt-in multi-adduct disambiguation via ``MetaFeature(..., adduct="auto")``. For LC-MS workflows with chromatographic peak grouping, MS1-level adduct annotation remains recommended whenever available.
+    By default, **msbuddy** assumes the supplied adduct (or ``[M+H]+`` / ``[M-H]-`` when omitted for ``|z| == 1``, and ``[M±|z|H]|z|±`` for ``|z| >= 2``). In ``msbuddy 2.1``, multiply-charged MS/MS spectra (``|z| >= 2``) run natively on the default engine, multi-spectrum MS/MS pooling is supported via ``MetaFeature(..., ms2=[spec1, spec2])`` or repeated MGF scans with the same identifier, and passing ``adduct="auto"`` enables upgraded multi-adduct disambiguation for ``|z| == 1`` and ``|z| == 2`` precursors (using a Stage-0 adduct head and cross-adduct Stage-3 joint reranking). For LC-MS workflows with chromatographic peak grouping, MS1-level adduct annotation remains recommended whenever available.
 
 
-If parallel computing is needed, you can specify the number of CPUs to be used, but the code has to be run in ``if __name__ == '__main__':`` block:
+If parallel computing is needed, set ``parallel=True`` and specify ``n_cpu``. ``msbuddy 2.1`` uses a shared-memory thread pool for MS/MS annotation; keeping script entry points inside ``if __name__ == '__main__':`` remains good practice when compatibility or fallback paths use process pools:
 
 
 .. code-block:: python

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from msbuddy.base import CandidateFormula, Formula, MetaFeature, Spectrum
+from msbuddy.base import Adduct, CandidateFormula, Formula, MetaFeature, Spectrum
 from msbuddy.ml import predict_formula_probability
 from msbuddy.utils import read_formula
 
@@ -33,6 +33,27 @@ class SpectrumModeTests(unittest.TestCase):
             feature = MetaFeature('mismatch', 100, 2, adduct='[M+H]+')
         self.assertEqual(feature.adduct.charge, 1)
         self.assertIn('differs from adduct', records.output[0])
+
+    def test_charge_adduct_polarity_mismatch_raises_value_error(self):
+        for charge, adduct in (
+            (-1, '[M+H]+'),
+            (1, '[M-H]-'),
+            (-2, '[M+2H]2+'),
+            (2, '[M-2H]2-'),
+            (-1, '[M+H]0+'),
+        ):
+            with self.subTest(charge=charge, adduct=adduct), self.assertRaisesRegex(ValueError, 'polarity disagrees'):
+                MetaFeature('bad_pol', 195.0, charge, adduct=adduct)
+
+        with self.assertRaisesRegex(TypeError, 'string or None'):
+            MetaFeature('bad_type', 195.0, 1, adduct=123)
+
+        # Same-polarity malformed adduct fallback & direct Adduct(..., report_invalid=False) stay intact
+        with self.assertLogs(level='WARNING'):
+            mf_fb = MetaFeature('same_pol_fb', 195.0, 1, adduct='[M+H]0+')
+            direct_adduct = Adduct('[M-H]-', True, report_invalid=False)
+        self.assertEqual(mf_fb.adduct.string, '[M+H]+')
+        self.assertEqual(direct_adduct.string, '[M+H]+')
 
     def test_nonintegral_charge_is_rejected(self):
         for charge in (1.5, float('nan'), float('inf')):

@@ -92,7 +92,7 @@ class DataConfigurationTests(unittest.TestCase):
         self.assertFalse(current['ppm'])
         self.assertEqual(current['data_dir'], '~/msbuddy-data')
         self.assertEqual(current['data_files'], {'formula_db': 'custom.joblib'})
-        self.assertEqual(current['element_ranges']['C'], (0, 80))
+        self.assertEqual(current['element_ranges']['C'], (0, 150))
         self.assertTrue(current['halogen'])
         self.assertEqual(current['element_ranges']['Cl'], (0, 15))
         restricted = get_config_args(['--mgf', 'input.mgf', '--no-halogen'])

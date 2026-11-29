@@ -15,8 +15,8 @@ msbuddy
 **msbuddy** is able to provide formula annotations for:
 
   * queries with or without MS1 isotopic pattern
-  * queries with or without MS/MS spectra
-  * both positive and negative ionization modes
+  * queries with or without MS/MS spectra (including pooled multi-spectrum MS/MS inputs)
+  * singly and multiply charged precursors (``|z| >= 1``) in positive or negative mode
 
 The minimum requirement for a **msbuddy** query is a single m/z value and its ionization polarity.
 

@@ -18,14 +18,27 @@
 pip install msbuddy
 ```
 
-The default model and formula databases (~40 MB total) download automatically on first use; optional MS1-only, mass-only, multiply-charged, and `--no-spectral` fallback models add only 3.2 MB (~43 MB for all modes combined). Runs on CPU only; PyTorch and GPU/CUDA are not required. Python 3.8 or newer is supported.
+The default `v1.0` databases and `v2.1.0` public model bundle (**~50.4 MB** total: `formula_db_v1.0.msbdb`, `common_db_v1.0.msbdb`, and `ml_v2.1.0.joblib`) download automatically on first use; the optional `ml_compatibility_v2.0.1.joblib` bundle (**3.2 MB**, **~53.6 MB** combined) is fetched on demand only for MS1-only, precursor-mass-only, and `--no-spectral` (`use_spectral=False`) modes. Multiply-charged MS/MS spectra (`|z| >= 2`) run natively on the default `v2.1.0` engine. Runs on CPU only; PyTorch and GPU/CUDA are not required. Python 3.8 or newer is supported.
 
-## What's new in 2.0
+### Dependencies and tested environment
 
-- **Higher annotation accuracy:** Improved formula ranking across positive and negative modes, diverse adducts/dimers, and halogenated compounds (F, Cl, Br, and I are searched by default).
-- **Fast, lightweight CPU runtime:** Scales cleanly across CPU cores with low memory usage—no GPU required.
-- **Optional automatic adduct selection (`adduct="auto"`):** Uses your provided adduct by default (or `[M+H]+` / `[M-H]-` when omitted), with opt-in multi-adduct disambiguation when the adduct form is unknown.
-- **Batch-level confidence:** Reports per-feature posterior error probability (`posterior_error_probability`) and dataset-wide `batch_q_value` via `estimate_batch_fdr()`.
+Runtime dependencies (declared in `pyproject.toml`): `brain-isotopic-distribution`, `numpy` (`<2` on Python 3.8), `numba`, `requests`, `joblib`, `gdown`, `chemparse`, `scipy`, `tqdm`, `pandas`, `lightgbm>=4.0`, and `onnxruntime` (`>=1.19.2,<2` on Python >=3.9; `>=1.16.3,<1.19` on Python 3.8).
+
+Tested reference environment: Python `3.11.18`, `brain-isotopic-distribution 1.5.19`, `numpy 2.4.6`, `numba 0.68.1`, `scipy 1.17.1`, `pandas 3.1.1`, `lightgbm 4.7.0`, `onnxruntime 1.32.0`, `joblib 1.6.0`, `requests 2.34.2`, `gdown 6.5.2`, `chemparse 0.3.2`, `tqdm 4.70.1`.
+
+## What's new in 2.1
+
+- **Clean `v1.0` formula and common fragment/loss databases:** Purges DBE/SENIOR-invalid entries (`formula_db_v1.0.msbdb`), expands default element ceilings to `C<=150`, `H<=300`, `N<=30`, `O<=50` (with `F<=80`) and PFAS/glycan coverage, and introduces polarity-independent empirical `common_fragment` and `common_loss` log-frequency weights (`common_db_v1.0.msbdb`).
+- **Strictly prior-free default policy:** Uses instrument mass tolerances only (`orbitrap`, `fticr`, `tof` with `qtof`/`timstof` aliases) with no biological/database `prior_mode` intervention; halogens (`F, Cl, Br, I`) are enabled by default (`halogen=True`), and omitted adducts default to `[M+H]+` / `[M-H]-` (or `[M±|z|H]|z|±` for `|z| >= 2`).
+- **Upgraded `adduct="auto"` & `|z| >= 2` / multi-spectrum support:** Native `|z| >= 2` MS/MS scoring, multi-spectrum feature-group pooling (`MetaFeature(ms2=[spec1, spec2])` or same-identifier MGF scans), extended `mz < 5000` precursor range, monomer-aware dimer (`adduct.m >= 2`) scoring, and a Stage-0 adduct head with cross-adduct joint Stage-3 reranking when `adduct="auto"`.
+- **Physicochemical & isolation-window upgrades:** ~1 Da isolation-aware MS2 fragment isotope log-likelihoods (`37Cl/81Br/34S/13C`) that never penalize missing fragment isotopes, `float64` subformula DAG disambiguation (`dbe < -0.5`), DB-backed `O < 2*P` relaxation, exact 12-element DB row matching, and radical DBE `% 1.0` fixes.
+- **Low-FDR Stage-4 calibration & adduct-aware exports:** Public-only distilled Stage 0–3 ONNX + LightGBM models with a 9-dimensional context-conditional `[ABSENT]` Stage-4 calibrator for `posterior_error_probability` and `batch_q_value` (`estimate_batch_fdr()`), plus adduct-aware `mz_error_ppm` in detailed exports.
+
+## Inputs and outputs
+
+- **Supported inputs:** MGF files (`load_mgf` / `--mgf`, grouping repeated scans with the same identifier for multi-spectrum pooling), GNPS USIs (`load_usi` / `--usi`), USI CSV files (`--csv`), and Python `MetaFeature` / `Spectrum` / `MsbuddyConfig` objects (`|z| >= 1`, `mz < 5000`, single or pooled `ms2=[spec1, spec2]`).
+- **Python outputs:** `engine.get_summary()` returns a list of dicts containing `identifier`, `mz`, `rt`, `adduct`, `formula_rank_1`..`formula_rank_5`, `estimated_fdr`, `posterior_error_probability`, and `batch_q_value`; `engine.estimate_batch_fdr()` computes dataset-wide top-1 `q_values`.
+- **CLI outputs:** Writes `msbuddy_result_summary.tsv` (with `batch_q_value`); adding `-d` / `--details` writes per-feature `formula_results.tsv` (adduct-aware `mz_error_ppm`, explained peaks, probabilities, subformula assignments) plus `ms1_preprocessed.tsv` and `ms2_preprocessed.tsv`.
 
 ## Python quick start
 
@@ -34,13 +47,13 @@ The default model and formula databases (~40 MB total) download automatically on
 ```python
 from msbuddy import Msbuddy, MsbuddyConfig
 
-engine = Msbuddy(MsbuddyConfig(ms_instr="orbitrap"))  # we also support "tof" and "fticr"
+engine = Msbuddy(MsbuddyConfig(ms_instr="orbitrap"))  # also supports "fticr" and "tof" ("qtof"/"timstof" aliases)
 engine.load_mgf("input_file.mgf")
 engine.annotate_formula()
 results = engine.get_summary()
 ```
 
-Halogens (F, Cl, Br, and I) are searched by default; set `MsbuddyConfig(halogen=False)` only when prior knowledge rules out halogens. See the [demo MGF](demo/input_file.mgf), [quick start](https://msbuddy.readthedocs.io/en/latest/quickstart.html), and [configuration guide](https://msbuddy.readthedocs.io/en/latest/config.html) for more options.
+Halogens (`F, Cl, Br, I`) are searched by default; set `MsbuddyConfig(halogen=False)` only when prior knowledge rules out halogens. See the [demo MGF](demo/input_file.mgf), [quick start](https://msbuddy.readthedocs.io/en/latest/quickstart.html), and [configuration guide](https://msbuddy.readthedocs.io/en/latest/config.html) for more options.
 
 ### 2. Annotate from USIs
 
@@ -56,7 +69,7 @@ engine.annotate_formula()
 results = engine.get_summary()
 ```
 
-### 3. Annotate a list of spectra via Python API
+### 3. Annotate spectra (including pooled MS2 and `|z| >= 2`) via Python API
 
 ```python
 from msbuddy import MetaFeature, Msbuddy, MsbuddyConfig, Spectrum
@@ -68,7 +81,10 @@ features = [
         charge=1,
         adduct="[M+H]+",  # optional; defaults to [M+H]+ / [M-H]-, or use "auto"
         ms1=Spectrum([181.0707, 182.0741], [100.0, 6.7]),  # optional MS1 isotope pattern
-        ms2=Spectrum([109.0284, 127.0390, 145.0495, 163.0601], [30.0, 60.0, 100.0, 80.0]),
+        ms2=[  # single Spectrum or list of Spectra for multi-spectrum pooling
+            Spectrum([109.0284, 127.0390, 145.0495, 163.0601], [30.0, 60.0, 100.0, 80.0]),
+            Spectrum([109.0284, 127.0390, 145.0495], [45.0, 80.0, 100.0]),
+        ],
     ),
     MetaFeature(
         identifier="feature_2",
@@ -92,7 +108,7 @@ See the [API reference](https://msbuddy.readthedocs.io/en/latest/pyapi.html) for
 msbuddy -mgf input_file.mgf -output results -ms orbitrap -details
 ```
 
-Run `msbuddy --help` for options. The [command-line guide](https://msbuddy.readthedocs.io/en/latest/cmdapi.html) covers USIs, batch input, parallel processing, and exports.
+Run `msbuddy --help` for options (including `--download-data`, `--download-compatibility`, `--no-halogen`, and element bounds defaulting to `C<=150, H<=300, N<=30, O<=50, F<=80`). The [command-line guide](https://msbuddy.readthedocs.io/en/latest/cmdapi.html) covers USIs, batch input, parallel processing, and exports.
 
 ## Upgrading and contributing
 
