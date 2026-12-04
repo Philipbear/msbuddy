@@ -90,8 +90,9 @@ def in_scope(feature, config):
 
 def encode(feature, default_instrument=None):
     ion = feature.adduct
-    mzs = np.asarray(feature.ms2_raw.mz_array, dtype=np.float32)
-    intensities = np.asarray(feature.ms2_raw.int_array, dtype=np.float32)
+    ms2_src = getattr(feature, '_ms2_pooled', None) or feature.ms2_raw
+    mzs = np.asarray(ms2_src.mz_array, dtype=np.float32)
+    intensities = np.asarray(ms2_src.int_array, dtype=np.float32)
     # Match the sparse float16 representation used to fit the model.
     mzs = mzs.astype(np.float64)
     intensities = intensities.astype(np.float64)
@@ -201,7 +202,9 @@ def _shared_rank(features, evidence, group, dependencies):
         encoded = [encode(f, dependencies.get('model_spectral_instrument')) for f in batch]
         metadata = np.asarray([value[1] for value in encoded], dtype=np.float32)
         chemical = np.asarray([chemistry_features(
-            f.ms2_raw.mz_array, f.ms2_raw.int_array, f.mz, f.adduct,
+            (getattr(f, '_ms2_pooled', None) or f.ms2_raw).mz_array,
+            (getattr(f, '_ms2_pooled', None) or f.ms2_raw).int_array,
+            f.mz, f.adduct,
             dependencies['model_spectral_tolerance']) for f in batch], dtype=np.float32)
         masked = metadata.copy()
         masked[:, 17:19] = 0

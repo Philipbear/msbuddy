@@ -87,14 +87,18 @@ def main():
     parser.add_argument('--p-max', '-p_max', type=int, default=10, help='Maximum number of P atoms. Default: 10.')
     parser.add_argument('--s-min', '-s_min', type=int, default=0, help='Minimum number of S atoms. Default: 0.')
     parser.add_argument('--s-max', '-s_max', type=int, default=15, help='Maximum number of S atoms. Default: 15.')
-    parser.add_argument('--f-min', '-f_min', type=int, default=0, help='Minimum number of F atoms. Default: 0.')
-    parser.add_argument('--f-max', '-f_max', type=int, default=80, help='Maximum number of F atoms. Default: 80.')
-    parser.add_argument('--cl-min', '-cl_min', type=int, default=0, help='Minimum number of Cl atoms. Default: 0.')
-    parser.add_argument('--cl-max', '-cl_max', type=int, default=15, help='Maximum number of Cl atoms. Default: 15.')
-    parser.add_argument('--br-min', '-br_min', type=int, default=0, help='Minimum number of Br atoms. Default: 0.')
-    parser.add_argument('--br-max', '-br_max', type=int, default=10, help='Maximum number of Br atoms. Default: 10.')
-    parser.add_argument('--i-min', '-i_min', type=int, default=0, help='Minimum number of I atoms. Default: 0.')
-    parser.add_argument('--i-max', '-i_max', type=int, default=10, help='Maximum number of I atoms. Default: 10.')
+    parser.add_argument('--f-min', '-f_min', type=int, default=None, help='Minimum number of F atoms. Default: 0.')
+    parser.add_argument('--f-max', '-f_max', type=int, default=None, help='Maximum number of F atoms. Default: 80.')
+    parser.add_argument('--cl-min', '-cl_min', type=int, default=None, help='Minimum number of Cl atoms. Default: 0.')
+    parser.add_argument('--cl-max', '-cl_max', type=int, default=None, help='Maximum number of Cl atoms. Default: 15.')
+    parser.add_argument('--br-min', '-br_min', type=int, default=None, help='Minimum number of Br atoms. Default: 0.')
+    parser.add_argument('--br-max', '-br_max', type=int, default=None, help='Maximum number of Br atoms. Default: 10.')
+    parser.add_argument('--i-min', '-i_min', type=int, default=None, help='Minimum number of I atoms. Default: 0.')
+    parser.add_argument('--i-max', '-i_max', type=int, default=None, help='Maximum number of I atoms. Default: 10.')
+    parser.add_argument('--na-min', '-na_min', type=int, default=0, help='Minimum number of neutral Na atoms. Default: 0.')
+    parser.add_argument('--na-max', '-na_max', type=int, default=0, help='Maximum number of neutral Na atoms. Default: 0.')
+    parser.add_argument('--k-min', '-k_min', type=int, default=0, help='Minimum number of neutral K atoms. Default: 0.')
+    parser.add_argument('--k-max', '-k_max', type=int, default=0, help='Maximum number of neutral K atoms. Default: 0.')
     parser.add_argument('--isotope-bin-mztol', '-isotope_bin_mztol', type=float, default=0.02,
                         help='m/z tolerance for isotope binning, used for MS1 isotope pattern, in Dalton. Default: 0.02.')
     parser.add_argument('--max-isotope-cnt', '-max_isotope_cnt', type=int, default=4,
@@ -130,12 +134,27 @@ def main():
         'C': (args.c_min, args.c_max), 'H': (args.h_min, args.h_max),
         'N': (args.n_min, args.n_max), 'O': (args.o_min, args.o_max),
         'P': (args.p_min, args.p_max), 'S': (args.s_min, args.s_max),
+        'Na': (args.na_min, args.na_max), 'K': (args.k_min, args.k_max),
+    }
+    halogen_defaults = {'F': (0, 80), 'Cl': (0, 15), 'Br': (0, 10), 'I': (0, 10)}
+    halogen_args = {
+        'F': (args.f_min, args.f_max),
+        'Cl': (args.cl_min, args.cl_max),
+        'Br': (args.br_min, args.br_max),
+        'I': (args.i_min, args.i_max),
     }
     if args.halogen:
-        element_ranges.update({
-            'F': (args.f_min, args.f_max), 'Cl': (args.cl_min, args.cl_max),
-            'Br': (args.br_min, args.br_max), 'I': (args.i_min, args.i_max),
-        })
+        for elem, (lo, hi) in halogen_args.items():
+            def_lo, def_hi = halogen_defaults[elem]
+            element_ranges[elem] = (def_lo if lo is None else lo, def_hi if hi is None else hi)
+    else:
+        for elem, (lo, hi) in halogen_args.items():
+            if lo is not None or hi is not None:
+                resolved_lo = 0 if lo is None else lo
+                resolved_hi = 0 if hi is None else hi
+                if (resolved_lo, resolved_hi) != (0, 0):
+                    parser.error(f'Cannot combine --no-halogen with nonzero {elem} bounds.')
+                element_ranges[elem] = (resolved_lo, resolved_hi)
 
     # run msbuddy
     # create a MsbuddyConfig object

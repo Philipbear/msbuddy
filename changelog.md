@@ -1,6 +1,34 @@
 msbuddy changelog
 =================
 
+2.1.1 (2026-12-04)
+- Software-only maintenance release keeping the frozen `v1.0` databases
+  (`formula_db_v1.0.msbdb`, `common_db_v1.0.msbdb`) and `ml_v2.1.0.joblib`
+  model bundle completely unchanged; all default `ppm=True` single-spectrum
+  predictions are bit-for-bit identical to `2.1.0`.
+- Synchronize `MetaFeature.ms2_raw` with the tolerance-matched pooled spectrum
+  (`_ms2_pooled`) during preprocessing for multi-spectrum features and
+  multi-scan MGF groups so `ms2_processed.idx_array` and
+  `ms2_raw_explanation.idx_array` always index cleanly into `ms2_raw`; read
+  `_ms2_pooled` consistently in legacy compatibility spectral encoding
+  (`_spectral.py`).
+- Respect Dalton mass tolerances (`ppm=False`, `ms2_tol` in Da) throughout
+  Stage-1 fragment isotope twins (`featurize_peaks_v21`, `featurize_peaks_v2`),
+  precursor-region isotope features (`prec_iso`), and the 32-d exact-mass
+  chemistry summary (`general_chemistry_summary_numba` / `build_query_meta_60`).
+- Route fragmentless / precursor-only and all-nonfinite MS/MS spectra to the
+  MS1/mass-only engine (`annotate_batch_ms1_v2`) rather than the MS/MS engine.
+- Include neutral monovalent `Na` and `K` counts in `build_formula_features_v3`
+  DBE calculation (unchanged when `Na = K = 0`).
+- Honor `shortlist` `k_max`/`n_protect` metadata from v2 model bundles when
+  `max_candidates` is omitted, and guard shortlist `np.argpartition` calls for
+  `max_candidates <= 2` (`n_protect == 0`) or `n_protect >= k_max`.
+- Reject conflicting `--no-halogen` + nonzero halogen bound CLI combinations,
+  add `--na-min`/`--na-max` and `--k-min`/`--k-max` CLI flags (with legacy
+  underscore aliases), correct the precursor m/z range filter message in
+  `Msbuddy._annotate_formula_prepare`, and align `export.py` electron mass
+  precision to `MASS_E = 0.00054858`.
+
 2.1.0 (2026-11-29)
 - Release `msbuddy v2.1.0` with updated `v1.0` databases (`formula_db_v1.0.msbdb`,
   22.97 MB; `common_db_v1.0.msbdb`, 0.12 MB) and public-only `format_version=6`

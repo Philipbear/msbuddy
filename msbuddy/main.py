@@ -469,7 +469,7 @@ class Msbuddy:
         self.data = [mf for mf in self.data if 1 < mf.mz < mz_upper]
         cnt_post = len(self.data)
         if cnt_pre != cnt_post:
-            tqdm.write(f"{cnt_pre - cnt_post} spectra with precursor mz > {mz_upper} are removed.")
+            tqdm.write(f"{cnt_pre - cnt_post} spectra with precursor mz <= 1 or >= {mz_upper} are removed.")
 
         if not self.data:
             raise ValueError("No data loaded.")
@@ -504,7 +504,20 @@ class Msbuddy:
 
             def _has_ms2(mf):
                 eff = mf._effective_ms2_raw(self.config.ppm, self.config.ms2_tol) if hasattr(mf, '_effective_ms2_raw') else mf.ms2_raw
-                return bool(eff)
+                if not eff:
+                    return False
+                mzs = np.asarray(eff.mz_array, dtype=np.float64)
+                ints = np.asarray(eff.int_array, dtype=np.float64)
+                abs_q = max(1, abs(int(mf.adduct.charge)))
+                prec_mz = float(mf.mz)
+                keep = (
+                    np.isfinite(mzs) & np.isfinite(ints)
+                    & (mzs > 0.0) & (ints > 0.0)
+                    & (mzs < prec_mz * float(abs_q) - 0.5)
+                )
+                if abs_q > 1:
+                    keep &= ~((mzs >= prec_mz - 0.5) & (mzs <= prec_mz + 4.5))
+                return bool(np.any(keep))
 
             v2_items = [mf for mf in batch if _has_ms2(mf)]
             other_idx = [i for i, mf in enumerate(batch) if not _has_ms2(mf)]

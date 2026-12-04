@@ -3201,6 +3201,8 @@ def general_chemistry_summary_numba(
     precursor_mz: float,
     charge: int,
     ms2_tol_ppm: float = 20.0,
+    ppm: bool = True,
+    ms2_tol: float = 0.01,
 ) -> np.ndarray:
     """32-dim general exact-mass chemistry summary across pos/neg & all 12 elements."""
     out = np.zeros(32, dtype=np.float32)
@@ -3306,7 +3308,7 @@ def general_chemistry_summary_numba(
     delta_hits = np.zeros(14, dtype=np.float64)
     for i in range(n64):
         ls = prec_eff - sm[i]
-        tol = max(0.0025, prec_eff * ms2_tol_ppm * 1e-6)
+        tol = max(0.0025, prec_eff * ms2_tol_ppm * 1e-6) if ppm else max(0.0025, ms2_tol)
         wi = sw[i]
         pair_tot += wi
         for d_idx in range(14):
@@ -3322,7 +3324,7 @@ def general_chemistry_summary_numba(
                 break
             pw = math.sqrt(wi * sw[j])
             pair_tot += pw
-            tol = max(0.0025, math.hypot(mi, sm[j]) * ms2_tol_ppm * 1e-6)
+            tol = max(0.0025, math.hypot(mi, sm[j]) * ms2_tol_ppm * 1e-6) if ppm else max(0.0025, ms2_tol * 1.4142135623730951)
             for d_idx in range(14):
                 if abs(diff - UNIVERSAL_DELTAS[d_idx]) <= tol:
                     delta_hits[d_idx] += pw
@@ -3352,7 +3354,7 @@ def general_chemistry_summary_numba(
     hal_w = 0.0; oxy_w = 0.0
     for i in range(n64):
         m = sm[i]
-        tol = max(0.0025, m * ms2_tol_ppm * 1e-6)
+        tol = max(0.0025, m * ms2_tol_ppm * 1e-6) if ppm else max(0.0025, ms2_tol)
         for hm in HALIDE_NEUTRAL_MASSES:
             if abs(m - (hm - sgn * MASS_E)) <= tol:
                 hal_w += sw[i]
@@ -3385,6 +3387,8 @@ def build_query_meta_60(
     collision_energy: Optional[float] = None,
     ms2_tol_ppm: float = 20.0,
     zero_mdef: bool = False,
+    ppm: bool = True,
+    ms2_tol: Optional[float] = None,
 ) -> np.ndarray:
     """Build 60-dim universal query_meta = 28-dim adduct/precursor/inst/CE + 32-dim general chemistry."""
     meta = np.zeros(QUERY_META_60_DIM, dtype=np.float32)
@@ -3426,7 +3430,10 @@ def build_query_meta_60(
         valid = np.isfinite(mzs64) & np.isfinite(ints64) & (mzs64 > 0.0) & (ints64 > 0.0)
         mzs64 = np.ascontiguousarray(mzs64[valid], dtype=np.float64)
         ints64 = np.ascontiguousarray(ints64[valid], dtype=np.float64)
-        meta[28:60] = general_chemistry_summary_numba(mzs64, ints64, float(precursor_mz), int(adduct_charge), float(ms2_tol_ppm))
+        meta[28:60] = general_chemistry_summary_numba(
+            mzs64, ints64, float(precursor_mz), int(adduct_charge), float(ms2_tol_ppm),
+            bool(ppm), float(ms2_tol if ms2_tol is not None else 0.01),
+        )
     return meta
 
 

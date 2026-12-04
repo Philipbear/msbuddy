@@ -984,7 +984,13 @@ class MetaFeature:
             self.ms1_processed = None
         effective_ms2 = self._effective_ms2_raw(ppm, ms2_tol)
         non_empty_cnt = len([s for s in getattr(self, 'ms2_spectra', ()) if s is not None and len(s) > 0])
-        self._ms2_pooled = effective_ms2 if non_empty_cnt > 1 else None
+        if non_empty_cnt > 1:
+            self._ms2_pooled = effective_ms2
+            self.ms2_raw = effective_ms2
+        else:
+            self._ms2_pooled = None
+            if self.ms2_raw is None and effective_ms2 is not None:
+                self.ms2_raw = effective_ms2
         if effective_ms2:
             self.ms2_processed = ProcessedMS2(self.mz, effective_ms2,
                                               ms2_tol, ppm, rel_int_denoise_cutoff, top_n_per_50_da,

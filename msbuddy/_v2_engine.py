@@ -147,8 +147,8 @@ def build_formula_features_v3(counts: np.ndarray, adduct_meta: np.ndarray) -> np
     log_c = np.log1p(c) / 5.0
     c_denom = c[..., 0:1] + 1.0
     hetero_ratios = np.clip(c[..., 2:12] / c_denom, 0.0, 5.0)
-    halos = c[..., 2] + c[..., 3] + c[..., 4] + c[..., 5]
-    dbe = c[..., 0] - 0.5 * (c[..., 1] + halos) + 0.5 * (c[..., 7] + c[..., 10]) + 1.0
+    halos_alkali = c[..., 2] + c[..., 3] + c[..., 4] + c[..., 5] + c[..., 6] + c[..., 8]
+    dbe = c[..., 0] - 0.5 * (c[..., 1] + halos_alkali) + 0.5 * (c[..., 7] + c[..., 10]) + 1.0
     hc = np.clip(c[..., 1] / c_denom[..., 0], 0.0, 4.0)
     hetero_sum = c[..., 2:12].sum(axis=-1)
     hetero_r = hetero_sum / (c[..., 0] + hetero_sum + 1.0)
@@ -490,10 +490,12 @@ def _get_v2_runtime(gd: dict) -> dict:
         cache['temp'] = float(spec['calibration']['temp'])
         cache['b_null'] = float(spec['calibration']['b_null'])
 
+        sl = spec.get('shortlist', {}) if isinstance(spec.get('shortlist'), dict) else {}
+        cache['shortlist_k_max'] = max(1, int(sl.get('k_max', DEFAULT_K_MAX)))
+        cache['shortlist_n_protect'] = max(0, int(sl.get('n_protect', DEFAULT_PROTECT)))
         if fv in (5, 6):
             cache['formula_enc_np'] = _prep_fenc_np(spec['formula_enc_np'])
             cache['logit_scale'] = float(spec['logit_scale'])
-            sl = spec.get('shortlist', {})
             cache['ll_w'] = float(sl.get('ll_w', DEFAULT_LL_W))
             cache['cl_w'] = float(sl.get('cl_w', DEFAULT_CL_W))
         else:
@@ -536,6 +538,8 @@ def featurize_peaks_v2(
     ms2_tol_ppm: float = 20.0,
     max_peaks: int = 64,
     abs_charge: int = 1,
+    ppm: bool = True,
+    ms2_tol: Optional[float] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]:
     """Exact NumPy peak featurization matching Stage-0 training (40 dims per peak)."""
     abs_q = max(1, abs(int(abs_charge)))
@@ -593,7 +597,11 @@ def featurize_peaks_v2(
             peak_feats[:n_valid, col] = isum.astype(np.float32); col += 1
             peak_feats[:n_valid, col] = ranks.astype(np.float32); col += 1
 
-            tols = np.maximum(0.003, mzs * ms2_tol_ppm * 1e-6)
+            eff_ms2_tol = float(ms2_tol_ppm) if ms2_tol is None else float(ms2_tol)
+            if ppm:
+                tols = np.maximum(0.003, mzs * ms2_tol_ppm * 1e-6)
+            else:
+                tols = np.full(n_valid, max(0.003, eff_ms2_tol), dtype=np.float64)
             for shift in (1.0033548, 1.9970499, 1.9979535):
                 targets = mzs + shift
                 idx_r = np.searchsorted(mzs, targets)
@@ -657,6 +665,7 @@ def featurize_peaks_v21(
     frag_mzs = raw_mzs[keep]
     frag_ints = raw_ints[keep]
 
+    eff_ms2_tol = float(ms2_tol_ppm) if ms2_tol is None else float(ms2_tol)
     if len(frag_mzs) > 0:
         imax = float(frag_ints.max())
         if imax > 0.0:
@@ -666,7 +675,10 @@ def featurize_peaks_v21(
             n_surv = len(frag_mzs)
 
             # Pre-Top-64 full-spectrum isotope twin channels (37..40) on ALL surviving peaks
-            tols = np.maximum(0.003, frag_mzs * (ms2_tol_ppm * 1e-6))
+            if ppm:
+                tols = np.maximum(0.003, frag_mzs * (ms2_tol_ppm * 1e-6))
+            else:
+                tols = np.full(n_surv, max(0.003, eff_ms2_tol), dtype=np.float64)
             q_choices = (1, abs_q) if abs_q > 1 else (1,)
             twin_feats = np.zeros((n_surv, 4), dtype=np.float32)
             shifts = (1.0033548, 1.9970499, 1.9979535, 1.9957960)
@@ -733,7 +745,6 @@ def featurize_peaks_v21(
             peak_ints[:n_valid] = irel.astype(np.float32)
             peak_mask[:n_valid] = True
 
-    eff_ms2_tol = float(ms2_tol_ppm) if ms2_tol is None else float(ms2_tol)
     peak_iso_obs, ms2_iso_window_open = extract_ms2_peak_isotope_obs(
         mzs_kept, ints_kept, raw_mzs, raw_ints,
         prec_mz, abs_charge=abs_q, ppm=bool(ppm), ms2_tol=eff_ms2_tol,
@@ -745,7 +756,7 @@ def featurize_peaks_v21(
             p0_mask = (raw_mzs >= prec_mz - 0.5) & (raw_mzs <= prec_mz + 0.5)
             i_prec0 = float(raw_ints[p0_mask].max()) if np.any(p0_mask) else 0.0
             has_prec_m0 = 1.0 if i_prec0 >= 0.001 * raw_max else 0.0
-            tol_p = max(0.01, prec_mz * ms2_tol_ppm * 1e-6)
+            tol_p = max(0.01, prec_mz * ms2_tol_ppm * 1e-6) if ppm else max(0.01, eff_ms2_tol)
             iso_ratios: List[float] = []
             for shift in (1.0033548, 1.9970499, 1.9979535, 1.9957960):
                 t_iso = prec_mz + shift / float(abs_q)
@@ -812,6 +823,30 @@ def element_ll_numpy(elem_params: np.ndarray, counts: np.ndarray) -> Tuple[np.nd
         np.concatenate([ll_ch, ll_h], axis=1).astype(np.float32),
         np.concatenate([res_ch, res_h], axis=1).astype(np.float32),
     )
+
+
+def _select_shortlist_indices(
+    primary_score: np.ndarray,
+    combined_score: np.ndarray,
+    limit: int,
+    n_protect: int,
+) -> np.ndarray:
+    """Select up to `limit` indices, protecting top `n_protect` by `primary_score`."""
+    n = len(primary_score)
+    prot_n = min(max(int(n_protect), 0), limit, n)
+    if prot_n > 0:
+        prot_i = np.argpartition(-primary_score, prot_n - 1)[:prot_n]
+        pmask = np.zeros(n, dtype=bool)
+        pmask[prot_i] = True
+        rem_i = np.flatnonzero(~pmask)
+    else:
+        prot_i = np.empty(0, dtype=np.intp)
+        rem_i = np.arange(n, dtype=np.intp)
+    need = limit - prot_n
+    if need <= 0:
+        return prot_i
+    top_rem = rem_i[np.argpartition(-combined_score[rem_i], need - 1)[:need]] if len(rem_i) > need else rem_i
+    return np.concatenate([prot_i, top_rem])
 
 
 def _stage1a_gen_and_prefilter(
@@ -898,14 +933,7 @@ def _stage1a_gen_and_prefilter(
 
     if n_gen > m_pre:
         pre1 = phys_score + ll_w * sum_ll_all.astype(np.float64)
-        prot_n = min(n_protect, m_pre)
-        prot_i = np.argpartition(-phys_score, prot_n - 1)[:prot_n]
-        pmask = np.zeros(n_gen, dtype=bool)
-        pmask[prot_i] = True
-        rem_i = np.flatnonzero(~pmask)
-        need_pre = m_pre - prot_n
-        top_pre = rem_i[np.argpartition(-pre1[rem_i], need_pre - 1)[:need_pre]] if len(rem_i) > need_pre else rem_i
-        pre_idx = np.concatenate([prot_i, top_pre])
+        pre_idx = _select_shortlist_indices(phys_score, pre1, m_pre, n_protect)
     else:
         pre_idx = np.arange(n_gen, dtype=np.intp)
 
@@ -952,14 +980,7 @@ def _stage2_finalize_v5(
     n_pre = len(cl_pre)
 
     if n_pre > k_max:
-        prot_n = min(n_protect, k_max)
-        prot_loc = np.argpartition(-phys_pre, prot_n - 1)[:prot_n]
-        prot_mask = np.zeros(n_pre, dtype=bool)
-        prot_mask[prot_loc] = True
-        rem_loc = np.flatnonzero(~prot_mask)
-        need = k_max - prot_n
-        top_rem = rem_loc[np.argpartition(-comb_pre[rem_loc], need - 1)[:need]] if len(rem_loc) > need else rem_loc
-        sel = np.concatenate([prot_loc, top_rem])
+        sel = _select_shortlist_indices(phys_pre, comb_pre, k_max, n_protect)
         sel = sel[np.argsort(-comb_pre[sel], kind='stable')]
     else:
         sel = np.argsort(-comb_pre, kind='stable')
@@ -1200,14 +1221,7 @@ def _stage2_finalize_v21(
     n_pre = len(cl_pre)
 
     if n_pre > k_max:
-        prot_n = min(n_protect, k_max)
-        prot_loc = np.argpartition(-phys_pre, prot_n - 1)[:prot_n]
-        prot_mask = np.zeros(n_pre, dtype=bool)
-        prot_mask[prot_loc] = True
-        rem_loc = np.flatnonzero(~prot_mask)
-        need = k_max - prot_n
-        top_rem = rem_loc[np.argpartition(-comb_pre[rem_loc], need - 1)[:need]] if len(rem_loc) > need else rem_loc
-        sel = np.concatenate([prot_loc, top_rem])
+        sel = _select_shortlist_indices(phys_pre, comb_pre, k_max, n_protect)
         sel = sel[np.argsort(-comb_pre[sel], kind='stable')]
     else:
         sel = np.argsort(-comb_pre, kind='stable')
@@ -1564,14 +1578,7 @@ def _prepare_single_hypothesis(
         m_pre = max(256, k_max * 3)
         if n_gen > m_pre:
             pre1 = phys_score + ll_w * sum_ll_all.astype(np.float64)
-            prot_n = min(n_protect, m_pre)
-            prot_i = np.argpartition(-phys_score, prot_n - 1)[:prot_n]
-            pmask = np.zeros(n_gen, dtype=bool)
-            pmask[prot_i] = True
-            rem_i = np.flatnonzero(~pmask)
-            need_pre = m_pre - prot_n
-            top_pre = rem_i[np.argpartition(-pre1[rem_i], need_pre - 1)[:need_pre]] if len(rem_i) > need_pre else rem_i
-            pre_idx = np.concatenate([prot_i, top_pre])
+            pre_idx = _select_shortlist_indices(phys_score, pre1, m_pre, n_protect)
         else:
             pre_idx = np.arange(n_gen, dtype=np.intp)
 
@@ -1585,14 +1592,7 @@ def _prepare_single_hypothesis(
         comb_pre = phys_pre + ll_w * sum_ll_all[pre_idx].astype(np.float64) + cl_w * cl_pre.astype(np.float64)
         n_pre = len(pre_idx)
         if n_pre > k_max:
-            prot_n = min(n_protect, k_max)
-            prot_loc = np.argpartition(-phys_pre, prot_n - 1)[:prot_n]
-            prot_mask = np.zeros(n_pre, dtype=bool)
-            prot_mask[prot_loc] = True
-            rem_loc = np.flatnonzero(~prot_mask)
-            need = k_max - prot_n
-            top_rem = rem_loc[np.argpartition(-comb_pre[rem_loc], need - 1)[:need]] if len(rem_loc) > need else rem_loc
-            sel_loc = np.concatenate([prot_loc, top_rem])
+            sel_loc = _select_shortlist_indices(phys_pre, comb_pre, k_max, n_protect)
             sel_loc = sel_loc[np.argsort(-comb_pre[sel_loc], kind='stable')]
         else:
             sel_loc = np.argsort(-comb_pre, kind='stable')
@@ -2149,8 +2149,14 @@ def annotate_batch_v2(batch_data: Sequence, config, gd: dict) -> None:
         return
     rt = _get_v2_runtime(gd)
     store = get_fast_store(gd)
-    k_max = int(config.max_candidates) if config.max_candidates is not None else DEFAULT_K_MAX
-    n_protect = min(DEFAULT_PROTECT, max(k_max // 3, 0))
+    default_k_max = int(rt.get('shortlist_k_max', DEFAULT_K_MAX))
+    default_protect = int(rt.get('shortlist_n_protect', DEFAULT_PROTECT))
+    if config.max_candidates is not None:
+        k_max = int(config.max_candidates)
+        n_protect = min(default_protect, max(k_max // 3, 0))
+    else:
+        k_max = default_k_max
+        n_protect = min(default_protect, k_max)
     ms2_tol_ppm = float(config.ms2_tol) if config.ppm else 20.0
     tol2 = float(config.ms2_tol)
     ppm = bool(config.ppm)
@@ -2208,6 +2214,7 @@ def annotate_batch_v2(batch_data: Sequence, config, gd: dict) -> None:
         else:
             pf, pm, pi, pmask, mzs_kept64, n_v = featurize_peaks_v2(
                 raw_mzs, raw_ints, float(mf.mz), ms2_tol_ppm=ms2_tol_ppm, abs_charge=abs_q,
+                ppm=ppm, ms2_tol=tol2,
             )
             ints_kept64 = np.empty(0, dtype=np.float64)
             if n_v > 0 and len(raw_mzs) > 0:
@@ -2263,7 +2270,7 @@ def annotate_batch_v2(batch_data: Sequence, config, gd: dict) -> None:
                 ion.net_formula.array.astype(np.float32),
                 int(ion.charge), int(ion.m), float(ion.net_formula.mass),
                 instrument=inst, collision_energy=ce, ms2_tol_ppm=ms2_tol_ppm,
-                zero_mdef=is_v6,
+                zero_mdef=is_v6, ppm=ppm, ms2_tol=tol2,
             )
             hyp_specs.append((fi, ion, qm))
 
@@ -2368,7 +2375,7 @@ def annotate_batch_v2(batch_data: Sequence, config, gd: dict) -> None:
                         ion.net_formula.array.astype(np.float32),
                         int(ion.charge), int(ion.m), float(ion.net_formula.mass),
                         instrument=inst, collision_energy=ce_m, ms2_tol_ppm=ms2_tol_ppm,
-                        zero_mdef=True,
+                        zero_mdef=True, ppm=ppm, ms2_tol=tol2,
                     )
                     weights[m_i] = math.sqrt(min(n_v_m, 32) / 32.0)
                 w_sum = float(weights.sum())

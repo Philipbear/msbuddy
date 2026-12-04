@@ -2,7 +2,18 @@ Release history and validation
 ==============================
 
 This page summarizes major releases and validation benchmarks. For a concise change log, see `changelog.md <https://github.com/Philipbear/msbuddy/blob/main/changelog.md>`_.
-Jump to :ref:`update-2-1`, :ref:`update-2-0-1`, :ref:`update-2-0`, :ref:`update-1-4`, or :ref:`update-1-3`.
+Jump to :ref:`update-2-1-1`, :ref:`update-2-1`, :ref:`update-2-0-1`, :ref:`update-2-0`, :ref:`update-1-4`, or :ref:`update-1-3`.
+
+.. _update-2-1-1:
+
+Version 2.1.1 (4 December 2026)
+-------------------------------
+
+Software-only maintenance release keeping the ``v1.0`` databases and ``ml_v2.1.0.joblib`` model bundle unchanged (bit-for-bit identical predictions to ``2.1.0`` on default ``ppm=True`` single-spectrum queries):
+
+* **Multi-spectrum index alignment:** Synchronizes ``MetaFeature.ms2_raw`` with the tolerance-matched pooled spectrum during preprocessing so ``ms2_processed.idx_array`` and ``ms2_raw_explanation.idx_array`` always align cleanly for multi-scan MGF groups and ``MetaFeature(ms2=[...])`` inputs.
+* **Dalton-mode Stage-1 tolerances:** Applies ``ms2_tol`` (Da) consistently across Stage-1 fragment isotope twins, precursor-region isotope features, and exact-mass chemistry summaries when ``ppm=False``.
+* **Edge-case routing and CLI hardening:** Routes fragmentless/precursor-only MS/MS spectra to the MS1/mass-only engine, includes neutral ``Na``/``K`` in ``FormulaEncoder`` DBE calculation, guards shortlist selection for ``max_candidates <= 2``, adds ``--na-min``/``--na-max`` and ``--k-min``/``--k-max`` CLI flags, rejects conflicting ``--no-halogen`` + nonzero halogen CLI bounds, and aligns ``export.py`` electron mass precision with ``MASS_E``.
 
 .. _update-2-1:
 

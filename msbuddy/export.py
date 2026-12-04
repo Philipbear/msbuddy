@@ -17,6 +17,8 @@ import pathlib
 
 import pandas as pd
 
+from msbuddy._fast_db import MASS_E
+
 
 def write_batch_results_cmd(buddy_data, output_path: pathlib.Path, write_details: bool,
                             start_idx: int, end_idx: int) -> pd.DataFrame:
@@ -98,7 +100,7 @@ def write_batch_results_cmd(buddy_data, output_path: pathlib.Path, write_details
                 # theoretical mass
                 cand_adduct = getattr(cf, 'adduct', None) or mf.adduct
                 theo_mass = (cf.formula.mass * cand_adduct.m + cand_adduct.net_formula.mass -
-                             cand_adduct.charge * 0.0005486) / abs(cand_adduct.charge)
+                             cand_adduct.charge * MASS_E) / abs(cand_adduct.charge)
                 mz_error_ppm = (mf.mz - theo_mass) / theo_mass * 1e6
                 all_candidates_df_rows.append({
                     'rank': str(m + 1),
