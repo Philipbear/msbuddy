@@ -32,6 +32,11 @@ Loading USIs
        adduct_list=["[M+H]+", "[M-H2O+H]+"],
    )
 
+GNPS library records can report an unsigned charge. For negative ions, supply
+the matching adduct (e.g. ``[M-H]-``) in ``adduct_list`` or the second CSV column.
+If the reported charge is positive and the adduct is omitted or set to ``auto``,
+**msbuddy** assumes positive polarity and logs a warning.
+
 Loading MGF files
 -----------------
 

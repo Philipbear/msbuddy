@@ -27,7 +27,7 @@ from gdown import download as download
 from joblib import load as j_load
 from requests import get
 
-from msbuddy.base import MetaFeature, Spectrum, _validate_adduct_elements
+from msbuddy.base import Adduct, MetaFeature, Spectrum, _validate_adduct_elements
 from msbuddy.utils import UnsupportedElementError
 
 logging.basicConfig(level=logging.INFO)
@@ -666,7 +666,7 @@ def _load_usi(usi: str, adduct: Union[str, None] = None) -> MetaFeature:
     :return: MetaFeature object
     """
     # get spectrum from USI
-    url = 'https://api.metabolomics-usi.gnps2.org/json/?usi1=' + usi
+    url = 'https://metabolomics-usi.gnps2.org/json/?usi1=' + usi
     response = get(url, timeout=10)
     json_data = loads(response.text)
 
@@ -688,6 +688,15 @@ def _load_usi(usi: str, adduct: Union[str, None] = None) -> MetaFeature:
         else:
             charge = 1  # default to +1
             logging.warning('Charge is 0 and adduct is not provided. Default charge +1 is used.')
+    elif usi.startswith('mzspec:GNPS:GNPS-LIBRARY:accession:') and charge > 0:
+        if adduct is None or adduct.lower() == 'auto':
+            logging.warning('GNPS library charge for %s may be unsigned. Assuming positive polarity.', usi)
+        elif adduct.endswith('-'):
+            ion = Adduct(adduct, pos_mode=False, report_invalid=True)
+            if ion.charge != -charge:
+                raise ValueError(f'Adduct {adduct!r} disagrees with GNPS charge magnitude {charge}.')
+            logging.warning('GNPS reported charge %s for %s. Using negative polarity from %s.', charge, usi, adduct)
+            charge = -charge
 
     peaks = json_data.get('peaks')
     ms2 = None
