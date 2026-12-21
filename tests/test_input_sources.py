@@ -136,6 +136,15 @@ class UsiInputTests(unittest.TestCase):
         self.assertEqual(result[0].adduct.string, '[M-H]-')
         self.assertIsNone(result[0].ms2_raw)
 
+    def test_gnps_library_charge(self):
+        usi = 'mzspec:GNPS:GNPS-LIBRARY:accession:CCMSLIB00000579361'
+        self.payloads[usi] = {'precursor_charge': 1, 'precursor_mz': 183.0047, 'peaks': []}
+        with patch('msbuddy.load.get', side_effect=self.get), self.assertLogs(level='WARNING'):
+            self.assertEqual(_load_usi(usi, '[M-H]-').adduct.charge, -1)
+            self.assertEqual(_load_usi(usi).adduct.charge, 1)
+            with self.assertRaisesRegex(ValueError, 'magnitude'):
+                _load_usi(usi, '[M-2H]2-')
+
     def test_empty_peak_list_is_a_valid_query(self):
         with patch('msbuddy.load.get', side_effect=self.get):
             result = _load_usi('b')
