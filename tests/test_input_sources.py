@@ -99,8 +99,9 @@ class UsiInputTests(unittest.TestCase):
         return SimpleNamespace(text=json.dumps(self.payloads[url.rsplit('=', 1)[1]]))
 
     def test_single_usi_and_adduct_string(self):
-        with patch('msbuddy.load.get', side_effect=self.get):
+        with patch('msbuddy.load.get', side_effect=self.get) as get:
             result = load_usi(' a ', '[M+Na]+')
+        get.assert_called_once_with('https://metabolomics-usi.gnps2.org/json/?usi1=a', timeout=10)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].identifier, 'a')
         self.assertEqual(result[0].adduct.string, '[M+Na]+')
